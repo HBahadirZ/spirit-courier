@@ -61,16 +61,14 @@ export class Backdrop {
   }
 
   private buildGround(): Group {
+    // The play path is built by the Level. Behind it: a river, then the far bank.
     const d = new Drawing();
     const { stone, foliage, water } = this.pal;
-    // play-plane ground: a long bank with a lip at y=0, receding back to z=-6
-    d.face([[-2000, 0, 0.5], [2000, 0, 0.5], [2000, -6, 0.5], [-2000, -6, 0.5]], shade(stone, 0.8));
-    d.face([[-2000, 0, 0.5], [2000, 0, 0.5], [2000, 0, -6], [-2000, 0, -6]], foliage);
-    d.line([[-2000, 0, 0.5], [2000, 0, 0.5]], BASE_INK * 1.2);
-    // river strip between the bank and the near layer
-    if (water) {
-      d.face([[-2000, -0.3, -6], [2000, -0.3, -6], [2000, -0.3, -9], [-2000, -0.3, -9]], water);
-    }
+    const wy = -0.6;
+    d.face([[-2000, wy, 0.6], [2000, wy, 0.6], [2000, wy, -8.5], [-2000, wy, -8.5]], water ?? shade(stone, 0.7));
+    d.face([[-2000, wy, -8.5], [2000, wy, -8.5], [2000, 0.2, -8.5], [-2000, 0.2, -8.5]], shade(stone, 0.75));
+    d.face([[-2000, 0.2, -8.5], [2000, 0.2, -8.5], [2000, 0.2, -11], [-2000, 0.2, -11]], foliage);
+    d.line([[-2000, 0.2, -8.5], [2000, 0.2, -8.5]], BASE_INK);
     return d.toMeshes({ ink: this.pal.ink });
   }
 
