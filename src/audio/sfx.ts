@@ -10,6 +10,13 @@ export type SfxName =
   | 'bolt' | 'passage' | 'purify' | 'spirit_out' | 'spirit_in' | 'anchor' | 'gate' | 'push'
   | 'land' | 'rest' | 'memory';
 export type AmbienceName = 'amb_river' | 'amb_grove' | 'amb_heights';
+/**
+ * Music cues. Drop a loopable file at public/music/<name>.mp3 and it plays;
+ * a missing file is simply silent, so the game ships fine without music.
+ */
+export type MusicName = 'explore_ribbonbank' | 'explore_grove' | 'explore_crossing' | 'combat' | 'boss' | 'ending';
+const MUSIC: MusicName[] = ['explore_ribbonbank', 'explore_grove', 'explore_crossing', 'combat', 'boss', 'ending'];
+const MUSIC_XFADE = 0.8; // spec §11: exploration ↔ combat crossfade
 
 /** Base gain per sound, balanced by ear against each other after peak normalisation. */
 const GAIN: Record<SfxName, number> = {
@@ -31,6 +38,11 @@ class SoundEngine {
   private master: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private ambBus: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private music: { name: MusicName; src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private wantMusic: MusicName | null = null;
+  private _musicVolume = 0.7;
+  private _sfxVolume = 1;
   private buffers = new Map<string, AudioBuffer>();
   private raw = new Map<string, Promise<ArrayBuffer | null>>();
   private lastAt = new Map<string, number>();
@@ -46,6 +58,12 @@ class SoundEngine {
       if (this.raw.has(n)) continue;
       this.raw.set(n, fetch(`${base}sfx/${n}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null));
     }
+    for (const n of MUSIC) {
+      if (this.raw.has(n)) continue;
+      this.raw.set(n, fetch(`${base}music/${n}.mp3`)
+        .then((r) => (r.ok && (r.headers.get('content-type') ?? '').includes('audio') ? r.arrayBuffer() : null))
+        .catch(() => null));
+    }
   }
 
   /** Call from a user gesture. Safe to call repeatedly. */
@@ -60,6 +78,8 @@ class SoundEngine {
       this.sfxBus.connect(this.master);
       this.ambBus = this.ctx.createGain();
       this.ambBus.connect(this.master);
+      this.musicBus = this.ctx.createGain();
+      this.musicBus.connect(this.master);
       this.applyVolume();
       void this.decodeAll();
     }
@@ -75,6 +95,7 @@ class SoundEngine {
         this.buffers.set(name, await ctx.decodeAudioData(data.slice(0)));
       } catch { /* a bad file just stays silent */ }
       if (name === this.wantAmb && !this.amb) this.ambience(name);
+      if (name === this.wantMusic && !this.music) this.startMusic(name as MusicName);
     }));
   }
 
@@ -82,19 +103,64 @@ class SoundEngine {
   get muted(): boolean { return this._muted; }
   setVolume(v: number): void { this._volume = Math.max(0, Math.min(1, v)); this.applyVolume(); }
   setMuted(m: boolean): void { this._muted = m; this.applyVolume(); }
+  get musicVolume(): number { return this._musicVolume; }
+  get sfxVolume(): number { return this._sfxVolume; }
+  setMusicVolume(v: number): void { this._musicVolume = Math.max(0, Math.min(1, v)); this.applyVolume(); }
+  setSfxVolume(v: number): void { this._sfxVolume = Math.max(0, Math.min(1, v)); this.applyVolume(); }
+  /** True once any music file has loaded (the settings menu only shows Music then). */
+  get hasMusic(): boolean { return MUSIC.some((n) => this.buffers.has(n)); }
+
+  private paused = false;
 
   private applyVolume(): void {
     if (!this.master || !this.ctx) return;
+    const t = this.ctx.currentTime;
     const v = this._muted ? 0 : this._volume * this._volume; // perceptual curve
-    this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03);
+    this.master.gain.setTargetAtTime(v, t, 0.03);
+    this.musicBus?.gain.setTargetAtTime(this._musicVolume * this._musicVolume * (this.paused ? 0.4 : 1), t, 0.1);
+    if (!this.paused) this.sfxBus?.gain.setTargetAtTime(this._sfxVolume * this._sfxVolume, t, 0.03);
   }
 
   /** Pause: hush everything quickly; resume restores. */
   setPaused(on: boolean): void {
     if (!this.ctx || !this.ambBus || !this.sfxBus) return;
     const t = this.ctx.currentTime;
+    this.paused = on;
     this.ambBus.gain.setTargetAtTime(on ? 0.25 : 1, t, 0.15);
-    this.sfxBus.gain.setTargetAtTime(on ? 0 : 1, t, 0.05);
+    this.sfxBus.gain.setTargetAtTime(on ? 0 : this._sfxVolume * this._sfxVolume, t, 0.05);
+    this.applyVolume();
+  }
+
+  /** Switch the music cue (null = none). Crossfades over 0.8 s; a no-op if already playing. */
+  setMusic(name: MusicName | null): void {
+    this.wantMusic = name;
+    if (this.music?.name === name) return;
+    const m = this.music;
+    if (m && this.ctx) {
+      const t = this.ctx.currentTime;
+      m.gain.gain.cancelScheduledValues(t);
+      m.gain.gain.setValueAtTime(m.gain.gain.value, t);
+      m.gain.gain.linearRampToValueAtTime(0, t + MUSIC_XFADE);
+      m.src.stop(t + MUSIC_XFADE + 0.05);
+    }
+    this.music = null;
+    if (name) this.startMusic(name);
+  }
+
+  private startMusic(name: MusicName): void {
+    const ctx = this.ctx;
+    const buf = this.buffers.get(name);
+    if (!ctx || !buf || !this.musicBus) return; // decodeAll starts it once ready
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(1, t + MUSIC_XFADE);
+    src.connect(gain).connect(this.musicBus);
+    src.start(t);
+    this.music = { name, src, gain };
   }
 
   play(name: SfxName, opts: PlayOpts = {}): void {

@@ -122,11 +122,18 @@ export class EnemyActor {
   updatePurify(dt: number): boolean {
     if (this.state !== 'purifying') return false;
     this.purifyT += dt;
-    const t = Math.min(1, this.purifyT / 1.6);
+    const t = Math.min(1, this.purifyT / (this.def.phases?.length ? 2.5 : 1.2));
     setOpacity(this.figure, 1 - t);
     this.figure.scale.set(1 - t * 0.3, 1 + t * 0.4, 1);
-    this.motes.position.y = t * 2.2;
-    setOpacity(this.motes, t < 0.7 ? 1 : (1 - t) / 0.3);
+    // pale gold ribbons unwind upward, each on its own speed and sway
+    this.motes.children.forEach((r, i) => {
+      const k = 0.7 + (i % 4) * 0.18;
+      r.position.y = this.height * (0.15 + (i % 3) * 0.2) + t * 2.6 * k * (this.def.scale ?? 1);
+      r.position.x = r.userData.x0 + Math.sin(this.purifyT * 3 + i) * 0.25;
+      r.rotation.z = Math.sin(this.purifyT * 4 + i * 1.7) * 0.35;
+      r.scale.y = 0.6 + t * 0.8;
+    });
+    setOpacity(this.motes, t < 0.6 ? Math.min(1, t * 5) : (1 - t) / 0.4);
     if (t >= 1) {
       this.state = 'gone';
       this.view.visible = false;
@@ -156,7 +163,12 @@ export class EnemyActor {
     this.view.position.set(x + this.pose.x, this.y + hover, -0.1);
     this.figure.scale.x = Math.abs(this.figure.scale.x) * this.facing * -1;
     const breathe = this.state === 'patrol' ? Math.sin(time * 1.8) * 0.03 : 0;
-    this.figure.rotation.z = this.pose.lean * this.facing + breathe - this.pose.flinch * 0.25 * this.facing;
+    // per-creature windup weight (spec §9): the bell tilts hard, the ox barely leans
+    const leanK = this.def.id === 'bell_sentinel' ? 1.5 : this.def.id === 'hollow_ox' ? 0.6 : 1;
+    this.figure.rotation.z = this.pose.lean * leanK * this.facing + breathe - this.pose.flinch * 0.25 * this.facing;
+    // the warden draws its reed scythe across its body: the torso twists away on the windup
+    const inner = this.figure.children[0];
+    if (inner && this.def.id === 'reed_warden') inner.rotation.y = 0.55 + Math.max(0, -this.pose.arm) * 0.25;
     this.flash = Math.max(0, this.flash - 0.08);
     this.figure.position.x = -this.flash * 0.15 * this.facing;
     if (this.kind === 'ribbons') {
@@ -214,13 +226,23 @@ function buildWeakness(def: EnemyDef): Group {
   return g;
 }
 
+/** Purification: pale gold ribbons that rise and sway as the ink lets go (art bible §9). */
 function buildMotes(): Group {
-  const d = new Drawing();
+  const g = new Group();
   for (let i = 0; i < 9; i++) {
-    const x = (i - 4) * 0.22, y = 0.6 + (i % 3) * 0.6;
-    d.line([[x, y, 0.3], [x + 0.1, y + 0.5, 0.3], [x - 0.05, y + 0.9, 0.3]], 0.05);
+    const d = new Drawing();
+    const pts: [number, number][] = [];
+    for (let k = 0; k <= 6; k++) pts.push([Math.sin(k * 0.9 + i) * 0.2, k * 0.3]);
+    const w = 0.09 + (i % 3) * 0.025;
+    for (let k = 0; k < pts.length - 1; k++) {
+      const [x0, y0] = pts[k], [x1, y1] = pts[k + 1];
+      const w0 = w * (1 - k / 7), w1 = w * (1 - (k + 1) / 7);
+      d.face([[x0 - w0, y0, 0.3], [x0 + w0, y0, 0.3], [x1 + w1, y1, 0.3], [x1 - w1, y1, 0.3]], i % 3 === 0 ? '#FFF1C9' : SOUL_GOLD);
+    }
+    const r = d.toMeshes({ ink: SOUL_GOLD });
+    r.userData.x0 = (i - 4) * 0.2;
+    g.add(r);
   }
-  const g = d.toMeshes({ ink: SOUL_GOLD });
   ghostify(g, 1, 28);
   return g;
 }

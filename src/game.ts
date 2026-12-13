@@ -16,14 +16,15 @@ import { enemyFor } from './content/enemies';
 import { chapterById, FIRST_CHAPTER, THEME_PALETTE } from './content/chapters';
 import type { ChapterDef, SwitchDef, ThemeId } from './content/types';
 import { ACTIONS } from './content/actions';
-import { sfx, type AmbienceName } from './audio/sfx';
+import { sfx, type AmbienceName, type MusicName } from './audio/sfx';
 import { add, clearProgress, cloneProgress, has, loadProgress, newProgress, saveProgress, type Progress } from './core/save';
 
 type Mode = 'title' | 'explore' | 'spirit' | 'combat' | 'memory' | 'card' | 'chapterEnd' | 'ending' | 'credits';
 
 const SETTINGS_KEY = 'spirit-courier.settings';
-interface Settings { wideTiming: boolean; reducedMotion: boolean; volume: number; muted: boolean }
+interface Settings { wideTiming: boolean; reducedMotion: boolean; volume: number; muted: boolean; music: number; effects: number }
 const THEME_AMBIENCE: Record<ThemeId, AmbienceName> = { ribbonbank: 'amb_river', grove: 'amb_grove', crossing: 'amb_heights' };
+const THEME_MUSIC: Record<ThemeId, MusicName> = { ribbonbank: 'explore_ribbonbank', grove: 'explore_grove', crossing: 'explore_crossing' };
 
 const INSPECT_RANGE = 3;
 const INTERACT_RANGE = 1.4;
@@ -57,6 +58,8 @@ export class Game {
     this.rig.reducedMotion = this.settings.reducedMotion;
     sfx.setVolume(this.settings.volume);
     sfx.setMuted(this.settings.muted);
+    sfx.setMusicVolume(this.settings.music);
+    sfx.setSfxVolume(this.settings.effects);
     this.progress = loadProgress() ?? newProgress(FIRST_CHAPTER, chapterById(FIRST_CHAPTER).spawnX);
     this.loadChapter(cloneProgress(this.progress));
     this.showTitle();
@@ -78,6 +81,7 @@ export class Game {
     this.stage.setSky(THEME_PALETTE[ch.theme].sky);
     this.chapter = ch;
     sfx.ambience(THEME_AMBIENCE[ch.theme]);
+    sfx.setMusic(THEME_MUSIC[ch.theme]);
     const pal = THEME_PALETTE[ch.theme];
     if (this.level) {
       this.stage.scene.remove(this.level.root, this.level.spiritRoot);
@@ -178,6 +182,8 @@ export class Game {
       { label: `Timing windows: ${s.wideTiming ? 'Wide' : 'Standard'}`, onClick: () => { s.wideTiming = !s.wideTiming; saveSettings(s); this.setPaused(true); } },
       { label: `Camera shake: ${s.reducedMotion ? 'Off' : 'On'}`, onClick: () => { s.reducedMotion = !s.reducedMotion; this.rig.reducedMotion = s.reducedMotion; saveSettings(s); this.setPaused(true); } },
       { label: `Volume: ${s.muted ? 'Muted' : `${Math.round(s.volume * 100)}%`}`, onClick: () => this.cycleVolume() },
+      ...(sfx.hasMusic ? [{ label: `Music: ${Math.round(s.music * 100)}%`, onClick: () => this.cycleLevel('music') }] : []),
+      { label: `Effects: ${Math.round(s.effects * 100)}%`, onClick: () => this.cycleLevel('effects') },
       { label: 'Restart from sanctuary', onClick: () => { this.paused = false; this.hud.hideOverlay(); this.returnToSanctuary(); } },
     ]);
   }
@@ -190,6 +196,17 @@ export class Game {
     else s.volume = Math.round((s.volume - 0.2) * 10) / 10;
     sfx.setVolume(s.volume);
     sfx.setMuted(s.muted);
+    saveSettings(s);
+    this.setPaused(true);
+    sfx.click(true);
+  }
+
+  /** Music / effects steps 100 → 80 → … → 0 → 100. */
+  private cycleLevel(which: 'music' | 'effects'): void {
+    const s = this.settings;
+    s[which] = s[which] <= 0.01 ? 1 : Math.round((s[which] - 0.2) * 10) / 10;
+    sfx.setMusicVolume(s.music);
+    sfx.setSfxVolume(s.effects);
     saveSettings(s);
     this.setPaused(true);
     sfx.click(true);
@@ -325,6 +342,7 @@ export class Game {
     this.courier.freeze();
     this.input.flush();
     this.ending!.start();
+    sfx.setMusic('ending');
     this.skipHold = 0;
     this.hud.showTip('Hold E to skip the ending', 4);
     // the journey is complete: a later Continue lands back at the last sanctuary, so keep the save as is
@@ -453,6 +471,7 @@ export class Game {
     sfx.play('rest');
     sfx.duck(2);
     this.courier.play('bow', 900);
+    this.effects.risingRing(x, 1.6, '#F1C76A');
     const ok = saveProgress(p);
     this.hud.say(ok ? 'Rested. Life and spirit restored — progress saved.' : 'Rested. (Saving is unavailable in this browser.)', 3.5);
   }
@@ -556,6 +575,7 @@ export class Game {
       returnToSanctuary: () => this.returnToSanctuary(),
     });
     this.mode = 'combat';
+    sfx.setMusic(enemies.some((e) => e.def.phases?.length) ? 'boss' : 'combat');
     this.rig.wide = 0;
     this.hud.setPrompt(null);
     this.input.flush();
@@ -583,6 +603,7 @@ export class Game {
       this.encounter = null;
       if (this.ending && this.chapter.ending?.after === id && has(this.progress.resolved, id)) this.ending.setOpen(true);
       this.mode = 'explore';
+      sfx.setMusic(THEME_MUSIC[this.chapter.theme]);
       this.input.flush();
     }
   }
@@ -612,9 +633,10 @@ function loadSettings(): Settings {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<Settings>;
     const volume = typeof s.volume === 'number' && s.volume >= 0 && s.volume <= 1 ? s.volume : 0.8;
-    return { wideTiming: !!s.wideTiming, reducedMotion: !!s.reducedMotion, volume, muted: !!s.muted };
+    const lvl = (v: unknown, d: number) => (typeof v === 'number' && v >= 0 && v <= 1 ? v : d);
+    return { wideTiming: !!s.wideTiming, reducedMotion: !!s.reducedMotion, volume, muted: !!s.muted, music: lvl(s.music, 0.7), effects: lvl(s.effects, 1) };
   } catch {
-    return { wideTiming: false, reducedMotion: false, volume: 0.8, muted: false };
+    return { wideTiming: false, reducedMotion: false, volume: 0.8, muted: false, music: 0.7, effects: 1 };
   }
 }
 

@@ -189,6 +189,20 @@ export class Effects {
     p.mesh.rotation.z = 0;
   }
 
+  /** Sanctuary rest: a gold ring that lifts off the cairn and opens as it fades. */
+  risingRing(x: number, y: number, color: string): void {
+    for (let i = 0; i < 3; i++) {
+      const p = this.take('ring');
+      if (!p) return;
+      p.vx = 0; p.vy = 1.1 + i * 0.35; p.still = true;
+      p.life = p.max = 1.3 + i * 0.25;
+      p.spin = 0; p.grow = 0.35 + i * 0.15;
+      p.mat.color.set(color);
+      p.mesh.position.set(x, y - i * 0.3, 0.95);
+      p.mesh.scale.setScalar(0.5 + i * 0.12);
+    }
+  }
+
   /** Stagger: a slowly turning broken ring over the actor's head. */
   stagger(x: number, y: number, color: string, life = 1.3): void {
     const p = this.take('broken');

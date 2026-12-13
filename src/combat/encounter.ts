@@ -580,6 +580,13 @@ export class Encounter {
       e.setRing(null);
       const fx = this.host.effects;
       const cx = courier.x + 0.6, cy = courier.y + 1.4;
+      if (this.attack.id === 'stomp' || this.attack.id === 'gate_fall' || this.attack.id === 'toll') {
+        // heavy ground strikes throw radial dust and shake the frame whatever the outcome
+        const gx = e.x - 0.9, dust = e.def.floating ? '#CFE9F0' : '#A89878';
+        fx.burst(gx, 0.15, dust, 14, 5, 0, 0.3);
+        fx.burst(gx, 0.15, dust, 6, 3, -1, 0.16);
+        this.host.rig.addShake(0.6);
+      }
       if (outcome === 'parry') {
         e.combat.posture = Math.min(e.def.maxPosture, e.combat.posture + PARRY_POSTURE_TO_ATTACKER);
         this.popOnCourier(r.energyGain ? 'PARRY  +1 ◆' : 'PARRY', 'parry');
