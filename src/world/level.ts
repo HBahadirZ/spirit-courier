@@ -2,7 +2,7 @@ import { Group } from 'three';
 import { sfx } from '../audio/sfx';
 import { Drawing, disposeGroup } from '../render/drawing';
 import { shade } from '../render/color';
-import { slab, glyph, circlePts } from '../render/shapes';
+import { slab, glyph, circlePts, knot } from '../render/shapes';
 import { ghostify, setOpacity } from '../render/ghost';
 import { overlaps, type AABB, type Solid } from './collision';
 import type { BlockDef, BridgeDef, ChapterDef, Cond, Condition, GateDef, PlateDef, SwitchDef } from '../content/types';
@@ -256,10 +256,8 @@ export class Level {
     for (const t of this.def.terrain) {
       const tall = t.maxY > 4;
       slab(d, t.minX, t.maxX, t.minY, t.maxY, tall ? shade(this.pal.stone, 0.9) : this.pal.stone, INK);
-      if (!tall && t.maxY <= 0.01) {
-        // grassy lip along walkable ground
-        d.face([[t.minX, t.maxY, 0.62], [t.maxX, t.maxY, 0.62], [t.maxX, t.maxY - 0.18, 0.62], [t.minX, t.maxY - 0.18, 0.62]], this.pal.foliage);
-      }
+      this.stoneSeams(d, t.minX, t.maxX, t.minY, t.maxY);
+      if (!tall) this.mossCap(d, t.minX, t.maxX, t.maxY);
     }
     // ledge markers: a red ribbon tied at each grabbable corner
     for (const l of this.def.ledges) {
@@ -269,6 +267,40 @@ export class Level {
       d.line([[x, y - 0.05, z], [x - s * 0.35, y - 0.5, z]], INK * 0.5);
     }
     return d.toMeshes({ ink: this.pal.ink });
+  }
+
+  /** Staggered block courses on a stone front face (concept board). */
+  private stoneSeams(d: Drawing, minX: number, maxX: number, minY: number, maxY: number): void {
+    const z = 0.605, course = 0.62;
+    const lo = Math.max(minY, maxY - course * 7);
+    let row = 0;
+    for (let y = maxY - course; y > lo; y -= course, row++) {
+      d.line([[minX, y, z], [maxX, y, z]], INK * 0.35);
+      let x = minX + (row % 2 ? 0.7 : 0) + 0.4;
+      let k = 0;
+      while (x < maxX - 0.3) {
+        d.line([[x, y, z], [x, Math.min(maxY, y + course), z]], INK * 0.35);
+        x += 1.3 + ((Math.sin((minX + row * 7.1 + k++) * 12.99) + 1) * 0.45);
+      }
+    }
+  }
+
+  /** Moss along the top edge of walkable stone, drooping over the front in tufts. */
+  private mossCap(d: Drawing, minX: number, maxX: number, y: number): void {
+    const moss = this.def.theme === 'crossing' ? shade(this.pal.foliage, 1.15) : this.pal.foliage;
+    const dark = shade(moss, 0.82);
+    const z = 0.62;
+    d.face([[minX, y, z], [maxX, y, z], [maxX, y - 0.1, z], [minX, y - 0.1, z]], moss);
+    let x = minX;
+    let k = 0;
+    while (x < maxX - 0.2) {
+      const w = 0.35 + (Math.sin((minX + k) * 7.77) + 1) * 0.4;
+      const h = 0.12 + (Math.sin((minX + k) * 3.13) + 1) * 0.09;
+      const x1 = Math.min(maxX, x + w);
+      if (k % 3 !== 2) d.face([[x, y - 0.09, z + 0.005], [x1, y - 0.09, z + 0.005], [(x + x1) / 2 + 0.05, y - 0.09 - h, z + 0.005]], k % 2 ? moss : dark);
+      x = x1 + 0.1;
+      k++;
+    }
   }
 
   private buildBlock(b: BlockDef): Group {
@@ -361,7 +393,16 @@ export class Level {
     }
     d.line([[x + 0.1, y, 0.28], [x + 0.15, y + 1.6, 0.28]], 0.05);
     d.face([[x + 0.15, y + 1.55, 0.3], [x + 0.65, y + 1.35, 0.3], [x + 0.55, y + 1.2, 0.3], [x + 0.15, y + 1.35, 0.3]], SOUL_GOLD);
-    return d.toMeshes({ ink: this.pal.ink });
+    const g = d.toMeshes({ ink: this.pal.ink });
+    // a steady gold double-loop light over the cairn: the rest point reads from afar
+    const k = new Drawing();
+    knot(k, 0, 0, 0, 0.32, SOUL_GOLD, 0);
+    const light = k.toMeshes({ ink: SOUL_GOLD });
+    ghostify(light, 0.85, 22);
+    light.position.set(x - 0.05, y + 0.75, 0.35);
+    light.userData.sanctuaryLight = true;
+    g.add(light);
+    return g;
   }
 
   private buildExit(): Group {

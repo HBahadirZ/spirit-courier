@@ -1,7 +1,9 @@
-import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial } from 'three';
+import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, type Object3D } from 'three';
 import { circlePts } from './shapes';
 
-interface Particle { mesh: Mesh; mat: MeshBasicMaterial; vx: number; vy: number; life: number; max: number; spin: number; grow: number; bolt?: boolean }
+interface Particle { mesh: Mesh; mat: MeshBasicMaterial; vx: number; vy: number; life: number; max: number; spin: number; grow: number; bolt?: boolean; still?: boolean }
+
+interface Ghost { obj: Object3D; mat: MeshBasicMaterial; life: number; max: number; vx: number }
 
 const ORDER = 27;
 
@@ -27,6 +29,21 @@ function crescent(): BufferGeometry {
   return g;
 }
 
+/** Ring broken into three arcs (the stagger mark, art bible §9). */
+function brokenRing(): BufferGeometry {
+  const v: number[] = [];
+  const w = 0.14, n = 30;
+  for (let i = 0; i < n; i++) {
+    if (i % 10 >= 8) continue;
+    const a0 = (i / n) * Math.PI * 2 + 0.3, a1 = ((i + 1) / n) * Math.PI * 2 + 0.3;
+    const p = (a: number, r: number) => [Math.cos(a) * r, Math.sin(a) * r, 0];
+    v.push(...p(a0, 1 - w), ...p(a0, 1), ...p(a1, 1), ...p(a1, 1), ...p(a1, 1 - w), ...p(a0, 1 - w));
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(v, 3));
+  return g;
+}
+
 function ring(): BufferGeometry {
   const pts = circlePts(0, 0, 1, 0, 32);
   const v: number[] = [];
@@ -45,7 +62,8 @@ export class Effects {
   readonly root = new Group();
   private pool: Particle[] = [];
   private active: Particle[] = [];
-  private geo = { diamond: diamond(), crescent: crescent(), ring: ring() };
+  private geo = { diamond: diamond(), crescent: crescent(), ring: ring(), broken: brokenRing() };
+  private ghosts: Ghost[] = [];
 
   constructor(size = 90) {
     for (let i = 0; i < size; i++) {
@@ -64,6 +82,7 @@ export class Effects {
     p.mesh.geometry = this.geo[kind];
     p.mesh.visible = true;
     p.bolt = false;
+    p.still = false;
     p.mesh.rotation.set(0, 0, 0);
     p.mesh.scale.set(1, 1, 1);
     this.active.push(p);
@@ -129,7 +148,92 @@ export class Effects {
     p.mesh.scale.setScalar(0.2);
   }
 
+  /** Parry: sharp streaks fanning out from the contact, plus two crossed lines. */
+  spark(x: number, y: number, color: string, facing = 1): void {
+    for (const a of [Math.PI / 4, -Math.PI / 4]) {
+      const p = this.take('diamond');
+      if (!p) return;
+      p.vx = 0; p.vy = 0; p.still = true;
+      p.life = p.max = 0.28;
+      p.spin = 0; p.grow = 1.2;
+      p.mat.color.set(color);
+      p.mesh.position.set(x, y, 0.97);
+      p.mesh.scale.set(0.09, 1.1, 1);
+      p.mesh.rotation.z = a;
+    }
+    for (let i = 0; i < 7; i++) {
+      const p = this.take('diamond');
+      if (!p) return;
+      const a = (i / 7) * Math.PI * 2 + Math.random() * 0.4;
+      const s = 7 + Math.random() * 4;
+      p.vx = Math.cos(a) * s - facing * 1.5; p.vy = Math.sin(a) * s; p.still = true;
+      p.life = p.max = 0.16 + Math.random() * 0.08;
+      p.spin = 0; p.grow = -2;
+      p.mat.color.set(color);
+      p.mesh.position.set(x, y, 0.96);
+      p.mesh.scale.set(0.05, 0.45, 1);
+      p.mesh.rotation.z = a - Math.PI / 2;
+    }
+  }
+
+  /** Guard: a closed arc in front of the defender that flares on a guarded hit. */
+  guardArc(x: number, y: number, facing: number, color: string): void {
+    const p = this.take('crescent');
+    if (!p) return;
+    p.vx = 0; p.vy = 0; p.still = true;
+    p.life = p.max = 0.4;
+    p.spin = 0; p.grow = 0.35;
+    p.mat.color.set(color);
+    p.mesh.position.set(x, y, 0.95);
+    p.mesh.scale.set(0.75 * facing, 1.15, 1);
+    p.mesh.rotation.z = 0;
+  }
+
+  /** Stagger: a slowly turning broken ring over the actor's head. */
+  stagger(x: number, y: number, color: string, life = 1.3): void {
+    const p = this.take('broken');
+    if (!p) return;
+    p.vx = 0; p.vy = 0.25; p.still = true;
+    p.life = p.max = life;
+    p.spin = 2.2; p.grow = 0;
+    p.mat.color.set(color);
+    p.mesh.position.set(x, y, 0.95);
+    p.mesh.scale.set(0.42, 0.42, 1);
+  }
+
+  /**
+   * Dodge: a flat translucent snapshot of `src` (its current pose) left
+   * behind, drifting back and fading. Shares the source's geometry.
+   */
+  afterimage(src: Object3D, color: string, drift = 0, life = 0.32): void {
+    const mat = new MeshBasicMaterial({ color, transparent: true, opacity: 0.45, depthTest: false, depthWrite: false });
+    const obj = src.clone(true);
+    obj.traverse((o) => {
+      if (o instanceof Mesh) {
+        if (o.userData.hull) o.visible = false;
+        o.material = mat;
+        o.renderOrder = ORDER - 2;
+      }
+    });
+    src.updateWorldMatrix(true, false);
+    src.matrixWorld.decompose(obj.position, obj.quaternion, obj.scale);
+    this.root.add(obj);
+    this.ghosts.push({ obj, mat, life, max: life, vx: drift });
+  }
+
   update(dt: number): void {
+    for (let i = this.ghosts.length - 1; i >= 0; i--) {
+      const g = this.ghosts[i];
+      g.life -= dt;
+      if (g.life <= 0) {
+        this.root.remove(g.obj);
+        g.mat.dispose();
+        this.ghosts.splice(i, 1);
+        continue;
+      }
+      g.obj.position.x += g.vx * dt;
+      g.mat.opacity = 0.45 * (g.life / g.max);
+    }
     for (let i = this.active.length - 1; i >= 0; i--) {
       const p = this.active[i];
       p.life -= dt;
@@ -141,7 +245,7 @@ export class Effects {
       }
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y += p.vy * dt;
-      if (!p.bolt) p.vy -= 9 * dt * (p.mesh.geometry === this.geo.diamond ? 1 : 0);
+      if (!p.bolt && !p.still) p.vy -= 9 * dt * (p.mesh.geometry === this.geo.diamond ? 1 : 0);
       p.mesh.rotation.z += p.spin * dt;
       const s = p.mesh.scale;
       const g = 1 + p.grow * dt;

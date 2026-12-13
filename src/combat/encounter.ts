@@ -98,6 +98,16 @@ export class Encounter {
   private introShown = false;
   private tipShown = false;
   private transitionIdx = -1;
+  private pad = false;
+  private promptShown = '';
+
+  /** Defend prompt under the fight while a ring is closing (every enemy attack). */
+  private defendPrompt(on: boolean): void {
+    const text = on ? (this.pad ? 'A dodge  ·  Y parry' : 'Space dodge  ·  Q parry') : '';
+    if (text === this.promptShown) return;
+    this.promptShown = text;
+    this.host.hud.setPrompt(text || null);
+  }
 
   constructor(readonly def: EncounterDef, readonly enemies: EnemyActor[], private host: EncounterHost) {
     const p = host.progress;
@@ -140,6 +150,7 @@ export class Encounter {
   }
 
   private go(phase: Phase): void {
+    if (phase !== 'enemy') this.defendPrompt(false);
     this.phase = phase;
     this.phaseAt = this.now;
   }
@@ -166,6 +177,7 @@ export class Encounter {
       return;
     }
     courier.animSpeed = 1;
+    this.pad = input.padActive;
     this.now = simMs - this.frozenTotal;
     if (this.heldPresses.length) {
       presses = [...this.heldPresses, ...presses];
@@ -534,6 +546,7 @@ export class Encounter {
     if (pending) {
       const toImpact = pending.markerMs - this.now;
       e.setRing(toImpact <= RING_LEAD_MS ? 1 - toImpact / RING_LEAD_MS : null, toImpact <= this.host.windows.dodgeMs);
+      this.defendPrompt(toImpact <= RING_LEAD_MS);
       if (toImpact <= RING_LEAD_MS && !pending.rang) {
         pending.rang = true;
         sfx.play('telegraph', { rate: e.def.phases?.length ? 0.8 : 1 });
@@ -543,6 +556,7 @@ export class Encounter {
       e.pose.arm = -2.0 * ease(wind * 1.4);
     } else {
       e.setRing(null);
+      this.defendPrompt(false);
       e.pose.lean *= 0.85;
       e.pose.arm *= 0.85;
     }
@@ -571,7 +585,8 @@ export class Encounter {
         this.popOnCourier(r.energyGain ? 'PARRY  +1 ◆' : 'PARRY', 'parry');
         courier.play('parry', 260);
         sfx.play('parry', { vary: 1 });
-        fx.burst(cx + 0.3, cy, GOLD, 14, 6, 0.5, 0.18);
+        fx.burst(cx + 0.3, cy, GOLD, 10, 6, 0.5, 0.16);
+        fx.spark(cx + 0.35, cy, GOLD);
         fx.pulse(cx + 0.3, cy, GOLD, 1.4, 0.35);
         this.hitstop(STOP.parry);
         this.host.rig.addShake(0.5);
@@ -583,6 +598,7 @@ export class Encounter {
         this.popOnCourier('DODGE', 'dodge');
         courier.play('dodge', 320);
         sfx.play('dodge', { vary: 2 });
+        fx.afterimage(courier.view, '#E8DCC4', 1.2);
         courier.poseOffset.x = -0.9;
         fx.burst(courier.x, courier.y + 0.1, '#A89878', 6, 2.5, -1, 0.14);
       } else {
@@ -590,6 +606,7 @@ export class Encounter {
         if (!this.player.guarding) courier.play('hit', 380);
         sfx.play('hurt', { vol: this.player.guarding ? 0.6 : 1, rate: this.player.guarding ? 1.2 : 1, vary: 1 });
         fx.burst(cx, cy, this.player.guarding ? INK : BLOOD, this.player.guarding ? 6 : 10, 4.5, -1, 0.18);
+        if (this.player.guarding) fx.guardArc(cx + 0.15, cy - 0.35, 1, '#E8DCC4');
         this.hitstop(STOP.hurt);
         this.host.rig.addShake(0.8);
         if (this.player.hp <= 0) return this.defeat();
@@ -653,6 +670,7 @@ export class Encounter {
   private endEnemyPhase(): void {
     if (settleStagger(this.player, PLAYER_MAX_POSTURE)) {
       this.popOnCourier('Posture broken!', 'hurt');
+      this.host.effects.stagger(this.host.courier.x, this.host.courier.y + 2.1, '#C9503C');
       sfx.play('stagger', { rate: 0.8 });
       this.host.courier.play('stagger', 1000);
     }
@@ -663,6 +681,7 @@ export class Encounter {
 
   private staggerPop(e: EnemyActor): void {
     this.popAt(e.x, e.centreY + 1, 'Staggered!', 'parry');
+    this.host.effects.stagger(e.x, e.y + e.height + 0.35, GOLD);
     sfx.play('stagger');
   }
 

@@ -1,7 +1,7 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial } from 'three';
 import { Drawing, disposeGroup, type Vec3 } from '../render/drawing';
 import { mix, shade } from '../render/color';
-import { circlePts } from '../render/shapes';
+import { arcBand, circlePts, knot } from '../render/shapes';
 import { hash2, seeded } from '../core/rng';
 import type { Palette } from '../content/palettes';
 import type { ThemeId } from '../content/types';
@@ -211,7 +211,12 @@ export class Backdrop {
         for (let i = 0; i < count; i++) {
           const x = x0 + rng() * layer.chunk;
           const r = rng();
-          if (r < 0.42) tree(d, x, z, 4 + rng() * 3, tint(this.pal.foliage), tint(this.pal.stone, 0.55), BASE_INK * 1.6, rng);
+          if (r < 0.32) tree(d, x, z, 4 + rng() * 3, tint(this.pal.foliage), tint(this.pal.stone, 0.55), BASE_INK * 1.6, rng);
+          else if (r < 0.4) {
+            // red-leaf tree with tied ribbons (concept board, D3)
+            tree(d, x, z, 4.5 + rng() * 2.5, tint('#B5583F'), tint(this.pal.stone, 0.5), BASE_INK * 1.6, rng);
+            ribbonPost(d, x + 0.9, z + 0.3, 1.8, BASE_INK * 1.2, rng);
+          } else if (r < 0.56) pampas(d, x, z + 2, tint(this.pal.foliage, 1.05), tint('#E6E0D2'), BASE_INK, rng);
           else if (r < 0.72) reeds(d, x, z + 2, tint(this.pal.foliage, 1.15), BASE_INK, rng);
           else if (r < 0.88) cairn(d, x, z + 1, tint(this.pal.stone), tint(this.pal.stone, 1.2), BASE_INK * 1.4, rng);
           else ribbonPost(d, x, z + 1.5, 2.2, BASE_INK * 1.2, rng);
@@ -236,7 +241,9 @@ export class Backdrop {
       case 'fore': {
         if (rng() < 0.55) {
           const x = x0 + rng() * layer.chunk;
-          if (rng() < 0.75) reeds(d, x, z, shade(this.pal.foliage, 0.7), BASE_INK * 1.2, rng, -2.2, 1.6);
+          const r = rng();
+          if (r < 0.45) reeds(d, x, z, shade(this.pal.foliage, 0.7), BASE_INK * 1.2, rng, -2.2, 1.6);
+          else if (r < 0.8) pampas(d, x, z, shade(this.pal.foliage, 0.7), shade('#E6E0D2', 0.95), BASE_INK * 1.2, rng, -2.2, 1.5);
           else ribbonPost(d, x, z, 1.3, BASE_INK * 1.2, rng, -2.2);
         }
         break;
@@ -269,6 +276,8 @@ export class Backdrop {
           pine(d, x, z + rng() * 2, 8 + rng() * 6, tint(foliage, 0.75 + rng() * 0.15), tint(stone, 0.5), BASE_INK * 2.5);
         }
         if (rng() < 0.5) shrineGate(d, x0 + rng() * layer.chunk, z + 3, 4, tint('#7C4E44'), BASE_INK * 2.5);
+        // souls held in the canopy (concept board)
+        if (rng() < 0.45) trappedSoul(d, x0 + rng() * layer.chunk, 7 + rng() * 5, z + 4, 1.4 + rng() * 0.6, BASE_INK * 2);
         break;
       }
       case 'near': {
@@ -281,6 +290,7 @@ export class Backdrop {
           else if (r < 0.8) bellGate(d, x, z + 1.5, 3.2, tint('#7C4E44'), BASE_INK * 1.3);
           else ribbonPost(d, x, z + 1.5, 2.4, BASE_INK * 1.2, rng);
         }
+        for (let i = 0; i < 2; i++) if (rng() < 0.6) flowers(d, x0 + rng() * layer.chunk, z + 2.5, tint(foliage, 0.8), '#F2EEE4', rng);
         break;
       }
       case 'river': {
@@ -296,7 +306,9 @@ export class Backdrop {
       case 'fore': {
         if (rng() < 0.5) {
           const x = x0 + rng() * layer.chunk;
-          if (rng() < 0.6) fern(d, x, z, shade(foliage, 0.55), BASE_INK * 1.2, rng, -2.2);
+          const r = rng();
+          if (r < 0.45) fern(d, x, z, shade(foliage, 0.55), BASE_INK * 1.2, rng, -2.2);
+          else if (r < 0.75) flowers(d, x, z, shade(foliage, 0.55), '#EDE8DC', rng, -2.2, 1.6);
           else rootArch(d, x, z, 2.2, shade(stone, 0.45), BASE_INK * 1.2, -2.2);
         }
         break;
@@ -312,7 +324,8 @@ export class Backdrop {
       case 'far': {
         // the monumental crossing gate and far pillars on the horizon
         if (index(x0, layer.chunk) % 2 === 0) crossingGate(d, x0 + layer.chunk * 0.5, z, 60, tint(stone, 0.9), BASE_INK * 6);
-        for (let i = 0; i < 3; i++) pillar(d, x0 + rng() * layer.chunk, -40, 40 + rng() * 30, z + 5, 5 + rng() * 3, tint(stone, 0.85), BASE_INK * 5);
+        for (let i = 0; i < 3; i++) spire(d, x0 + rng() * layer.chunk, z + 8, 25 + rng() * 35, 10 + rng() * 8, tint(stone, 0.8), BASE_INK * 5, rng);
+        for (let i = 0; i < 2; i++) pillar(d, x0 + rng() * layer.chunk, -40, 40 + rng() * 30, z + 5, 5 + rng() * 3, tint(stone, 0.85), BASE_INK * 5);
         break;
       }
       case 'mid': {
@@ -323,6 +336,17 @@ export class Backdrop {
         pillar(d, wx, -30, y + 18, z, 2.4, tint(stone, 0.8), BASE_INK * 2.5);
         pillar(d, wx + w, -30, y + 14, z, 2.4, tint(stone, 0.8), BASE_INK * 2.5);
         walkway(d, wx, wx + w, y, z + 0.5, tint(stone, 0.95), BASE_INK * 2.5);
+        // arched spans carrying the walkway (concept board)
+        const n = 2 + Math.floor(rng() * 2);
+        const span = w / n, sag = w * 0.04;
+        for (let k = 0; k < n; k++) {
+          const cx = wx + span * (k + 0.5);
+          const t = (cx - wx) / w;
+          const deck = y - 0.5 - Math.sin(t * Math.PI) * sag;
+          const rr = span / 2;
+          arcBand(d, cx, deck - rr * 0.55, z + 0.4, rr, rr * 0.28, 0, Math.PI, tint(stone, 0.88), BASE_INK * 2, 10);
+          if (k > 0) d.shape([[wx + span * k - rr * 0.14, -30, z + 0.35], [wx + span * k + rr * 0.14, -30, z + 0.35], [wx + span * k + rr * 0.14, deck - rr * 0.55, z + 0.35], [wx + span * k - rr * 0.14, deck - rr * 0.55, z + 0.35]], tint(stone, 0.84), BASE_INK * 2);
+        }
         break;
       }
       case 'near': {
@@ -354,7 +378,8 @@ export class Backdrop {
         break;
       }
       case 'fore': {
-        if (rng() < 0.35) {
+        if (rng() < 0.3) blossomBranch(d, x0 + rng() * layer.chunk, 7.2 + rng() * 1.2, z, rng() < 0.5 ? 1 : -1, '#4A3B42', '#F0C9CF', BASE_INK * 1.2, rng);
+        else if (rng() < 0.35) {
           // soul ribbons hanging into frame from above
           const x = x0 + rng() * layer.chunk;
           d.line([[x, 12, z], [x + 0.3, 8.5, z], [x - 0.2, 6.5 + rng(), z]], 0.07);
@@ -407,10 +432,7 @@ function rootArch(d: Drawing, x: number, z: number, w: number, color: Color, ink
 }
 
 function bellGate(d: Drawing, x: number, z: number, h: number, color: Color, ink: number): void {
-  shrineGate(d, x, z, h, color, ink);
-  // a small bronze bell under the lintel
-  d.line([[x, h, z + 0.02], [x, h - 0.5, z + 0.02]], ink * 0.7);
-  d.shape([[x - 0.18, h - 0.5, z + 0.03], [x + 0.18, h - 0.5, z + 0.03], [x + 0.3, h - 1.0, z + 0.03], [x - 0.3, h - 1.0, z + 0.03]], '#8FA39E', ink);
+  splitArch(d, x, z, h, color, ink, true);
 }
 
 function fern(d: Drawing, x: number, z: number, color: C, ink: number, rng: Rng, baseY = 0): void {
@@ -454,12 +476,21 @@ function lantern(d: Drawing, x: number, y: number, z: number, color: string, ink
   d.shape([[x - 0.22, y + 0.5, z + 0.01], [x + 0.22, y + 0.5, z + 0.01], [x + 0.18, y - 0.1, z + 0.01], [x - 0.18, y - 0.1, z + 0.01]], color, ink);
 }
 
+/** The final gate: a monumental ring split in two, a knot held at its centre, steps up to it. */
 function crossingGate(d: Drawing, x: number, z: number, h: number, color: C, ink: number): void {
-  const w = h * 0.8;
-  pillar(d, x - w / 2, -40, h, z, h * 0.09, color, ink);
-  pillar(d, x + w / 2, -40, h, z, h * 0.09, color, ink);
-  d.shape([[x - w / 2 - h * 0.15, h + 2, z + 0.02], [x + w / 2 + h * 0.15, h + 2, z + 0.02], [x + w / 2 + h * 0.2, h + 6, z + 0.02], [x - w / 2 - h * 0.2, h + 6, z + 0.02]], shade(color, 0.85), ink);
-  d.shape([[x - w / 2, h * 0.8, z + 0.02], [x + w / 2, h * 0.8, z + 0.02], [x + w / 2, h * 0.86, z + 0.02], [x - w / 2, h * 0.86, z + 0.02]], shade(color, 0.9), ink);
+  const r = h * 0.45, cy = h * 0.62, w = h * 0.075;
+  const g = 0.1;
+  // plinths and steps
+  for (let i = 0; i < 4; i++) {
+    const sw = r * (1.3 - i * 0.12), sy = cy - r - i * h * 0.04;
+    d.shape([[x - sw, sy - h * 0.04, z + 0.01], [x + sw, sy - h * 0.04, z + 0.01], [x + sw, sy, z + 0.01], [x - sw, sy, z + 0.01]], shade(color, 0.85 - i * 0.03), ink);
+  }
+  d.shape([[x - r * 1.35, -40, z], [x + r * 1.35, -40, z], [x + r * 1.35, cy - r - h * 0.16, z], [x - r * 1.35, cy - r - h * 0.16, z]], shade(color, 0.8), ink);
+  arcBand(d, x, cy, z + 0.02, r, w, Math.PI / 2 + g, Math.PI * 1.5 - g * 0.6, color, ink, 16);
+  arcBand(d, x, cy, z + 0.02, r, w, -Math.PI / 2 + g * 0.6, Math.PI / 2 - g, color, ink, 16);
+  arcBand(d, x, cy, z + 0.03, r * 0.82, w * 0.25, Math.PI / 2 + g * 2, Math.PI * 1.5 - g * 1.6, shade(color, 1.15), 0, 14);
+  arcBand(d, x, cy, z + 0.03, r * 0.82, w * 0.25, -Math.PI / 2 + g * 1.6, Math.PI / 2 - g * 2, shade(color, 1.15), 0, 14);
+  knot(d, x, cy, z + 0.04, r * 0.18, '#F5DDA2', ink * 0.6);
 }
 type C = Color;
 
@@ -553,11 +584,7 @@ function ferry(d: Drawing, x: number, z: number, _ink: string, rng: Rng): void {
 }
 
 function shrineGate(d: Drawing, x: number, z: number, h: number, color: C, ink: number): void {
-  const w = h * 0.9;
-  d.shape([[x - w / 2, 0, z], [x - w / 2 + 0.25, 0, z], [x - w / 2 + 0.25, h, z], [x - w / 2, h, z]], color, ink);
-  d.shape([[x + w / 2 - 0.25, 0, z], [x + w / 2, 0, z], [x + w / 2, h, z], [x + w / 2 - 0.25, h, z]], color, ink);
-  d.shape([[x - w / 2 - 0.5, h, z + 0.01], [x + w / 2 + 0.5, h, z + 0.01], [x + w / 2 + 0.7, h + 0.35, z + 0.01], [x - w / 2 - 0.7, h + 0.35, z + 0.01]], shade(color, 0.8), ink);
-  d.shape([[x - w / 2, h * 0.78, z + 0.01], [x + w / 2, h * 0.78, z + 0.01], [x + w / 2, h * 0.86, z + 0.01], [x - w / 2, h * 0.86, z + 0.01]], shade(color, 0.9), ink);
+  splitArch(d, x, z, h, color, ink);
 }
 
 function cloud(d: Drawing, x: number, y: number, z: number, w: number, fill: C, ink: number, rng: Rng): void {
@@ -574,4 +601,128 @@ function cloud(d: Drawing, x: number, y: number, z: number, w: number, fill: C, 
   d.face(pts, fill);
   d.line([...pts], ink);
   d.line([[x - w / 2, y, z], [x + w / 2, y, z]], ink * 0.5);
+}
+
+/**
+ * Invented shrine gate (art bible §1): two posts whose arches curve toward
+ * each other and stop short, a double-loop knot hanging in the gap, and
+ * cloth strips. Replaces the earlier lintel gate.
+ */
+function splitArch(d: Drawing, x: number, z: number, h: number, color: C, ink: number, bell = false): void {
+  const w = h * 0.8;
+  const pw = Math.max(0.22, h * 0.075);
+  const spring = h * 0.6;
+  const r = w / 2;
+  d.shape([[x - r - pw / 2, 0, z], [x - r + pw / 2, 0, z], [x - r + pw / 2, spring, z], [x - r - pw / 2, spring, z]], color, ink);
+  d.shape([[x + r - pw / 2, 0, z], [x + r + pw / 2, 0, z], [x + r + pw / 2, spring, z], [x + r - pw / 2, spring, z]], color, ink);
+  // bases
+  d.shape([[x - r - pw, 0, z + 0.01], [x - r + pw, 0, z + 0.01], [x - r + pw * 0.7, pw * 1.2, z + 0.01], [x - r - pw * 0.7, pw * 1.2, z + 0.01]], shade(color, 0.75), ink);
+  d.shape([[x + r - pw, 0, z + 0.01], [x + r + pw, 0, z + 0.01], [x + r + pw * 0.7, pw * 1.2, z + 0.01], [x + r - pw * 0.7, pw * 1.2, z + 0.01]], shade(color, 0.75), ink);
+  // the two arches, stopping short of each other
+  const gap = 0.2;
+  arcBand(d, x, spring, z + 0.005, r + pw / 2, pw, Math.PI, Math.PI / 2 + gap, shade(color, 0.92), ink, 9);
+  arcBand(d, x, spring, z + 0.005, r + pw / 2, pw, 0, Math.PI / 2 - gap, shade(color, 0.92), ink, 9);
+  // the knot hangs in the gap
+  const ky = spring + r * 0.62;
+  d.line([[x, spring + r + pw * 0.2, z + 0.02], [x, ky + r * 0.12, z + 0.02]], ink * 0.7);
+  knot(d, x, ky, z + 0.02, r * 0.16, RIBBON_GOLD, ink * 0.7);
+  // cloth strips hanging from the arches
+  for (const sx of [-1, 1]) {
+    const cx = x + sx * r * 0.62, cy = spring + r * 0.72;
+    d.shape([[cx - pw * 0.35, cy, z + 0.015], [cx + pw * 0.35, cy, z + 0.015], [cx + pw * 0.5 + sx * 0.05, cy - h * 0.28, z + 0.015], [cx - pw * 0.2 + sx * 0.05, cy - h * 0.3, z + 0.015]], RIBBON, ink * 0.6);
+  }
+  if (bell) {
+    const by = spring - 0.1;
+    d.line([[x, ky - r * 0.25, z + 0.02], [x, by, z + 0.02]], ink * 0.6);
+    d.shape([[x - 0.16, by, z + 0.03], [x + 0.16, by, z + 0.03], [x + 0.28, by - 0.45, z + 0.03], [x - 0.28, by - 0.45, z + 0.03]], '#8FA39E', ink);
+  }
+}
+
+/** Silver pampas grass: tall stems with feathery plumes. */
+function pampas(d: Drawing, x: number, z: number, stem: C, plume: C, ink: number, rng: Rng, baseY = 0, scale = 1): void {
+  const n = 5 + Math.floor(rng() * 4);
+  for (let i = 0; i < n; i++) {
+    const bx = x + (rng() - 0.5) * 1.4 * scale;
+    const h = (1.6 + rng() * 1.2) * scale;
+    const lean = (rng() - 0.35) * 0.7 * scale;
+    const tx = bx + lean, ty = baseY + h;
+    d.line([[bx, baseY, z], [tx, ty - 0.5 * scale, z]], ink * 0.5);
+    // plume: a slim leaf shape bent with the stem
+    const px = tx - lean * 0.2, pl = (0.55 + rng() * 0.25) * scale, pw = 0.11 * scale;
+    d.face([[tx - lean * 0.25, ty - pl, z + 0.01], [px + pw, ty - pl * 0.45, z + 0.01], [tx + lean * 0.15, ty + 0.05, z + 0.01], [px - pw, ty - pl * 0.5, z + 0.01]], rng() < 0.5 ? plume : shade(plume, 0.92));
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = -0.9 + i * 0.6;
+    d.face([[x - 0.05, baseY, z], [x + 0.05, baseY, z], [x + Math.sin(a) * 1.1 * scale, baseY + Math.cos(a) * 0.9 * scale, z]], stem);
+  }
+}
+
+/** Small white ground flowers on short stems. */
+function flowers(d: Drawing, x: number, z: number, stem: C, petal: string, rng: Rng, baseY = 0, scale = 1): void {
+  const n = 4 + Math.floor(rng() * 5);
+  for (let i = 0; i < n; i++) {
+    const fx = x + (rng() - 0.5) * 1.6 * scale, fy = baseY + (0.2 + rng() * 0.35) * scale;
+    d.face([[fx - 0.015, baseY, z], [fx + 0.015, baseY, z], [fx, fy, z]], stem);
+    const r = (0.07 + rng() * 0.04) * scale;
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2 + rng();
+      d.face(circlePts(fx + Math.cos(a) * r * 0.8, fy + Math.sin(a) * r * 0.8, r * 0.55, z + 0.01, 6), petal);
+    }
+    d.face(circlePts(fx, fy, r * 0.35, z + 0.02, 6), '#E9C46A');
+  }
+}
+
+/** Blossom branch reaching into frame from above (C3 foreground). */
+function blossomBranch(d: Drawing, x: number, y: number, z: number, dir: number, bark: string, petal: string, ink: number, rng: Rng): void {
+  const pts: Vec3[] = [[x, y + 3, z]];
+  let px = x, py = y + 3;
+  for (let i = 0; i < 4; i++) {
+    px += dir * (0.9 + rng() * 0.6);
+    py -= 0.5 + rng() * 0.6;
+    pts.push([px, py, z]);
+  }
+  d.line(pts, ink * 1.6);
+  for (let i = 1; i < pts.length; i++) {
+    const [bx, by] = pts[i];
+    d.line([[bx, by, z], [bx + dir * 0.6, by - 0.7, z]], ink * 0.8);
+    for (let k = 0; k < 4; k++) {
+      const cx = bx + (rng() - 0.3) * 0.9 * dir, cy = by - rng() * 0.9;
+      d.face(circlePts(cx, cy, 0.12 + rng() * 0.08, z + 0.01, 7), k % 3 ? petal : shade(petal, 0.88));
+    }
+  }
+  void bark;
+}
+
+/** Tall rock spire rising out of the cloud sea (C3 far layer). */
+function spire(d: Drawing, x: number, z: number, h: number, w: number, color: C, ink: number, rng: Rng): void {
+  const pts: Vec3[] = [[x - w / 2, -40, z]];
+  const steps = 5;
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    pts.push([x - w / 2 * (1 - t * 0.75) + (rng() - 0.5) * w * 0.15, -40 + (h + 40) * t, z]);
+  }
+  pts.push([x + (rng() - 0.5) * w * 0.2, h, z]);
+  for (let i = steps - 1; i >= 1; i--) {
+    const t = i / steps;
+    pts.push([x + w / 2 * (1 - t * 0.75) + (rng() - 0.5) * w * 0.15, -40 + (h + 40) * t, z]);
+  }
+  pts.push([x + w / 2, -40, z]);
+  // fill as quads between left and right edges
+  const half = steps;
+  for (let i = 0; i < half; i++) {
+    const l0 = pts[i], l1 = pts[i + 1], r0 = pts[pts.length - 1 - i], r1 = pts[pts.length - 2 - i];
+    d.face([l0, r0, r1, l1], i % 2 ? color : shade(color, 0.95));
+  }
+  d.line(pts, ink);
+  // a pine or two clinging near the top
+  d.face([[x - w * 0.12, h - h * 0.08, z + 0.01], [x + w * 0.08, h - h * 0.08, z + 0.01], [x - w * 0.02, h + h * 0.02, z + 0.01]], shade(color, 0.7));
+}
+
+/** Pale gold figure inside a ring of light: a soul held in the canopy (C2). */
+function trappedSoul(d: Drawing, x: number, y: number, z: number, s: number, ink: number): void {
+  arcBand(d, x, y, z, s * 1.1, s * 0.08, 0, Math.PI * 2, '#E9C46A', ink * 0.5, 20);
+  d.face(circlePts(x, y, s * 0.95, z - 0.01, 18), '#F3E3B5');
+  d.face(circlePts(x, y + s * 0.42, s * 0.16, z, 10), '#FFF6DC');
+  d.face([[x - s * 0.12, y + s * 0.24, z], [x + s * 0.12, y + s * 0.24, z], [x + s * 0.3, y - s * 0.55, z], [x - s * 0.3, y - s * 0.55, z]], '#FFF6DC');
+  d.line([[x + s * 0.25, y - s * 0.4, z + 0.01], [x + s * 0.7, y - s * 0.9, z + 0.01], [x + s * 0.5, y - s * 1.3, z + 0.01]], ink * 0.6);
 }
