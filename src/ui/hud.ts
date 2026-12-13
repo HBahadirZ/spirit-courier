@@ -29,6 +29,7 @@ const TOUCH_WORDS: [string, string][] = [
   ['E — ', 'Act — '],
   ['(Q)', '(Spirit)'],
   ['Q to project', 'Spirit to project'],
+  ['Q to return', 'Spirit to return'],
 ];
 
 export class Hud {
@@ -125,7 +126,7 @@ export class Hud {
   }
 
   setMode(text: string): void {
-    this.mode.textContent = text;
+    this.mode.textContent = this.keys(text);
     this.mode.classList.toggle('show', text.length > 0);
   }
 
