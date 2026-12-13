@@ -228,6 +228,7 @@ export class Game {
 
   update(dt: number, simMs: number): void {
     this.input.beginStep();
+    this.hud.padMode = this.input.padActive;
     this.hud.update(dt);
     if (this.input.wasPressed('pause') && this.mode !== 'title' && (this.paused || !this.hud.overlayOpen)) {
       this.setPaused(!this.paused);

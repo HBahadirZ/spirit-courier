@@ -34,7 +34,7 @@ export class Input {
   private held = new Set<Action>();
   /** actions currently held by the gamepad (kept apart so keyboard keyup never cancels them) */
   private padHeld = new Set<Action>();
-  /** true once any pad button has been pressed this session */
+  /** true while the controller is the device used most recently */
   padActive = false;
   /** actions held by on-screen touch buttons */
   private touchHeld = new Set<Action>();
@@ -52,6 +52,7 @@ export class Input {
       if ((e.target as HTMLElement | null)?.tagName === 'BUTTON' && (e.code === 'Enter' || e.code === 'Space')) return;
       e.preventDefault();
       if (e.repeat) return; // hold/repeat never counts as a new press
+      this.padActive = false; // prompts follow whichever device was used last
       this.held.add(action);
       this.pressedQueue.push({ action, time: performance.now() });
     });

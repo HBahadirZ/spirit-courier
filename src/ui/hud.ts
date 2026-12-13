@@ -18,6 +18,20 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, parent?
   return e;
 };
 
+/** Keyboard wording → standard controller wording, longest phrases first. */
+const PAD_WORDS: [string, string][] = [
+  ['A / D to walk · Space to jump', 'Stick to walk · A to jump'],
+  ['W or Space to climb · S to let go', 'A to climb · down to let go'],
+  ['Choose an action with W/S and E (or the mouse)', 'Choose an action with the d-pad and X'],
+  ['Choose a target with A/D, confirm with E. Q to go back.', 'Choose a target with the d-pad, confirm with X. B to go back.'],
+  ['Space to dodge, or Q to parry', 'A to dodge, or Y to parry'],
+  ['Hold E', 'Hold X'],
+  ['E — ', 'X — '],
+  ['(Q)', '(Y)'],
+  ['Q to project', 'Y to project'],
+  ['Q to return', 'Y to return'],
+];
+
 /** Keyboard wording → on-screen button wording, longest phrases first. */
 const TOUCH_WORDS: [string, string][] = [
   ['A / D to walk · Space to jump', 'Hold ◀ ▶ to walk · tap Jump to jump'],
@@ -144,9 +158,12 @@ export class Hud {
   /** Set once on-screen touch controls appear: key names in tips become button names. */
   touchMode = false;
 
+  /** Set while a controller is the active input: key names become pad buttons. */
+  padMode = false;
+
   private keys(text: string): string {
-    if (!this.touchMode) return text;
-    return TOUCH_WORDS.reduce((t, [k, v]) => t.split(k).join(v), text);
+    const table = this.touchMode ? TOUCH_WORDS : this.padMode ? PAD_WORDS : null;
+    return table ? table.reduce((t, [k, v]) => t.split(k).join(v), text) : text;
   }
 
   /** Paper wash that lifts off a new chapter, with its number and name set large. */
