@@ -5,6 +5,11 @@ html, body {
   background: #e8d9ba;
   font-family: Georgia, 'Times New Roman', serif;
   color: #f4ecdc;
+  /* no pull-to-refresh, double-tap zoom or text selection while playing on a phone */
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-user-select: none; user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 #game { display: block; width: 100vw; height: 100vh; }
 /* paper grain over the painted frame (art bible: ink and gouache on paper); static, never animated */
