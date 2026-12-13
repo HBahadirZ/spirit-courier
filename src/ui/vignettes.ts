@@ -69,3 +69,15 @@ const BRANCH = frame(`
   </g>`);
 
 export const VIGNETTES: Record<string, string> = { mem01: KNOT, mem02: BRANCH };
+
+/** Title mark: the double-loop knot that ties every ribbon on the road. */
+export const TITLE_MARK = `<svg class="title-mark" viewBox="0 0 120 70" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <g fill="none" stroke="${GOLD}" stroke-width="4" stroke-linecap="round">
+    <ellipse cx="44" cy="28" rx="18" ry="12" transform="rotate(-12 44 28)"/>
+    <ellipse cx="76" cy="28" rx="18" ry="12" transform="rotate(12 76 28)"/>
+  </g>
+  <g fill="none" stroke="${RIBBON}" stroke-width="4" stroke-linecap="round">
+    <path d="M60 34 Q52 50 40 64"/><path d="M60 34 Q70 48 84 60"/>
+  </g>
+  <circle cx="60" cy="32" r="5" fill="${GOLD}"/>
+</svg>`;

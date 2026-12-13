@@ -7,7 +7,7 @@ import { PuzzleFeedback } from './world/puzzleFeedback';
 import { Backdrop } from './world/backdrop';
 import { Level } from './world/level';
 import { Ending } from './world/ending';
-import { VIGNETTES } from './ui/vignettes';
+import { TITLE_MARK, VIGNETTES } from './ui/vignettes';
 import { Courier } from './player/courier';
 import { Spirit } from './player/spirit';
 import { EnemyActor } from './combat/enemyActor';
@@ -135,7 +135,7 @@ export class Game {
     const buttons = [];
     if (saved) buttons.push({ label: 'Continue', onClick: () => this.begin(false) });
     buttons.push({ label: saved ? 'New journey' : 'Begin', onClick: () => this.begin(true) });
-    this.hud.showOverlay('Spirit Courier', 'A courier of lost souls follows his sister\'s ribbons toward a crossing that has closed.\nKeyboard: A/D move · Space jump · E interact · Q project spirit · Esc pause\nController: stick move · A jump · X interact · Y project spirit · Start pause', buttons, 'title');
+    this.hud.showOverlay('Spirit Courier', 'A courier of lost souls follows his sister\'s ribbons toward a crossing that has closed.\nKeyboard: A/D move · Space jump · E interact · Q project spirit · Esc pause\nController: stick move · A jump · X interact · Y project spirit · Start pause', buttons, 'title', TITLE_MARK);
   }
 
   private begin(fresh: boolean): void {
@@ -628,7 +628,10 @@ export class Game {
     this.ending?.sync(t);
     const target = this.mode === 'spirit'
       ? { x: this.spirit.x, y: this.spirit.y, facing: 0 }
-      : { x: this.courier.x, y: this.courier.y, facing: this.courier.facing };
+      : this.mode === 'title'
+        // title: look up the river with the courier small on the left, drifting slowly
+        ? { x: this.courier.x + 3.5 + Math.sin(t * 0.12) * 0.6, y: this.courier.y, facing: 1 }
+        : { x: this.courier.x, y: this.courier.y, facing: this.courier.facing };
     if (this.encounter) this.rig.focus = { x: this.rig.focus.x, y: 0 };
     this.rig.update(this.paused ? 0 : frameDt, target);
     this.rig.apply(this.stage.camera);
