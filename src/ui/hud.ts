@@ -148,6 +148,16 @@ export class Hud {
     return TOUCH_WORDS.reduce((t, [k, v]) => t.split(k).join(v), text);
   }
 
+  /** Paper wash that lifts off a new chapter, with its number and name set large. */
+  chapterCard(num: number, name: string): void {
+    const old = this.root.querySelector('.chapter-card');
+    old?.remove();
+    const card = el('div', 'chapter-card', this.root);
+    el('div', 'cc-num', card).textContent = `Chapter ${['One', 'Two', 'Three', 'Four'][num - 1] ?? num}`;
+    el('div', 'cc-name', card).textContent = name;
+    card.addEventListener('animationend', (e) => { if (e.target === card) card.remove(); });
+  }
+
   showTip(text: string, seconds = 6): void {
     this.tip.textContent = this.keys(text);
     this.tip.classList.add('show');

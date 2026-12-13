@@ -144,6 +144,7 @@ export class Game {
       clearProgress();
       this.storySeen.clear();
       this.loadChapter(this.freshProgress());
+      this.hud.chapterCard(this.chapter.number, this.chapter.name);
     } else {
       this.loadChapter(loadProgress() ?? this.freshProgress());
       // a continued game should not replay the opening lines
@@ -566,7 +567,7 @@ export class Game {
     this.hud.hideOverlay();
     this.input.flush();
     this.mode = 'explore';
-    this.hud.say(`Chapter ${next.number} — ${next.name}`, 3);
+    this.hud.chapterCard(next.number, next.name);
   }
 
   // --------------------------------------------------------------- combat
