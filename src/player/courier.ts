@@ -1,6 +1,5 @@
 import { Group } from 'three';
-import { Drawing } from '../render/drawing';
-import { shade } from '../render/color';
+import { CourierRig, NEUTRAL, type Pose } from './rig';
 import { moveBody, bodyBox, type AABB } from '../world/collision';
 import type { Input } from '../core/input';
 import type { Level } from '../world/level';
@@ -22,9 +21,22 @@ export const BODY_H = 1.8;
 
 type State = 'normal' | 'hang' | 'climb' | 'push';
 
+/** Timed combat/cinematic animations layered over the state pose. */
+export type AnimKind = 'light' | 'heavy' | 'cast' | 'guard' | 'dodge' | 'parry' | 'hit' | 'stagger' | 'counter';
+
+interface Anim { kind: AnimKind; t: number; dur: number; impact: number }
+
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const ease = (t: number) => { const c = clamp01(t); return c * c * (3 - 2 * c); };
+
 export class Courier {
   readonly view = new Group();
-  private figure: Group;
+  readonly rig = new CourierRig();
+  private anim: Anim | null = null;
+  /** Combat stance: staff held ready instead of planted. */
+  combatStance = false;
+  /** 0 freezes animation (hitstop). */
+  animSpeed = 1;
   x = 0;
   y = 0;
   prevX = 0;
@@ -48,9 +60,13 @@ export class Courier {
   /** Extra visual offset used by combat lunges/dodges. */
   readonly poseOffset = { x: 0, y: 0, lean: 0 };
 
-  constructor(ink: string) {
-    this.figure = buildCourierFigure(ink);
-    this.view.add(this.figure);
+  constructor() {
+    this.view.add(this.rig.root);
+  }
+
+  /** Play a timed animation; `impactMs` is when the strike or cast lands. */
+  play(kind: AnimKind, durMs: number, impactMs = durMs * 0.5): void {
+    this.anim = { kind, t: 0, dur: durMs / 1000, impact: impactMs / 1000 };
   }
 
   get box(): AABB { return bodyBox(this.x, this.y, BODY_W, BODY_H); }
@@ -76,6 +92,10 @@ export class Courier {
   update(dt: number, input: Input, level: Level): void {
     this.prevX = this.x;
     this.prevY = this.y;
+    if (this.anim) {
+      this.anim.t += dt * this.animSpeed;
+      if (this.anim.t >= this.anim.dur && this.anim.kind !== 'guard' && this.anim.kind !== 'stagger') this.anim = null;
+    }
     if (this.scripted) return;
 
     if (this.state === 'hang') return this.updateHang(input);
@@ -212,40 +232,99 @@ export class Courier {
     }
   }
 
-  syncView(alpha: number, time: number): void {
+  /** Clear held animations (guard, stagger) at the start of a new turn. */
+  clearAnim(): void { this.anim = null; }
+
+  syncView(alpha: number, time: number, frameDt = 1 / 60): void {
     const x = this.prevX + (this.x - this.prevX) * alpha;
     const y = this.prevY + (this.y - this.prevY) * alpha;
     this.view.position.set(x + this.poseOffset.x, y + this.poseOffset.y, 0);
     this.view.scale.x = this.facing;
-    // light procedural animation: bob while walking, lean while pushing
-    const moving = this.grounded && (Math.abs(this.vx) > 0.2 || this.state === 'push');
-    const bob = moving ? Math.abs(Math.sin(this.walkPhase * Math.PI)) * 0.06 : Math.sin(time * 2) * 0.015;
-    this.figure.position.y = bob;
-    let lean = this.poseOffset.lean;
-    if (this.state === 'push') lean -= 0.18;
-    else if (!this.grounded && this.state === 'normal') lean -= this.vy * 0.008;
-    else lean -= this.vx * 0.012 * this.facing;
-    this.figure.rotation.z = lean;
-    this.figure.scale.y = this.state === 'hang' ? 1.04 : 1;
+    const target = this.anim ? this.animPose(this.anim, time) : this.statePose(time);
+    target.lean += this.poseOffset.lean;
+    const k = this.anim ? 1 - Math.exp(-28 * frameDt) : 1 - Math.exp(-14 * frameDt);
+    this.rig.apply(target, this.animSpeed === 0 ? 0 : k);
   }
-}
 
-export function buildCourierFigure(ink: string, colors = { cloak: '#5B4E6B', skin: '#E2C3A0', ribbon: '#C9503C', staff: null as string | null }): Group {
-  const d = new Drawing();
-  const { cloak, skin, ribbon } = colors;
-  const W = 0.04;
-  d.shape([[-0.35, 0, 0.1], [0.35, 0, 0.1], [0.22, 1.25, 0.1], [-0.22, 1.25, 0.1]], cloak, W);
-  d.shape([[-0.22, 1.25, 0.1], [0.22, 1.25, 0.1], [0.1, 1.45, 0.1], [-0.1, 1.45, 0.1]], shade(cloak, 1.25), W);
-  const head: [number, number, number][] = [];
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2;
-    head.push([Math.cos(a) * 0.2, 1.65 + Math.sin(a) * 0.22, 0.12]);
+  private statePose(time: number): Pose {
+    const p: Pose = { ...NEUTRAL };
+    const run = Math.min(1, Math.abs(this.vx) / RUN_SPEED);
+    const phase = this.walkPhase * Math.PI;
+    if (this.state === 'hang') {
+      return { ...p, arm: 2.9, legFront: 0.15, legBack: -0.1, lean: -0.05 };
+    }
+    if (this.state === 'climb') {
+      return { ...p, arm: 2.2, crouch: 0.88, legFront: 0.9, legBack: 0.3, lean: 0.3 };
+    }
+    if (this.state === 'push') {
+      return {
+        ...p, lean: 0.38, arm: 1.45, crouch: 0.95,
+        legFront: Math.sin(phase) * 0.45 - 0.25, legBack: -Math.sin(phase) * 0.45 - 0.35,
+      };
+    }
+    if (!this.grounded) {
+      const rising = this.vy > 0;
+      return { ...p, arm: rising ? 0.7 : 0.35, legFront: 0.6, legBack: -0.25, lean: rising ? 0.05 : -0.05 };
+    }
+    if (this.combatStance) {
+      return { ...p, arm: 0.95, crouch: 0.97 + Math.sin(time * 2.4) * 0.01, lean: 0.06, legFront: 0.25, legBack: -0.2 };
+    }
+    const breathe = Math.sin(time * 2) * 0.012;
+    return {
+      ...p,
+      lean: 0.14 * run,
+      arm: 0.08 + run * (0.2 + Math.sin(phase) * 0.15),
+      legFront: Math.sin(phase) * 0.65 * run,
+      legBack: -Math.sin(phase) * 0.65 * run,
+      bob: run * Math.abs(Math.sin(phase)) * 0.05 + breathe,
+      crouch: 1 + breathe,
+    };
   }
-  d.shape(head, skin, W);
-  d.shape([[-0.45, 1.8, 0.14], [0.45, 1.8, 0.14], [0, 2.15, 0.14]], shade(cloak, 0.7), W);
-  d.line([[0.45, -0.05, 0.2], [0.55, 2.3, 0.2]], 0.07);
-  d.face([[0.55, 2.2, 0.21], [0.95, 2.05, 0.21], [0.85, 1.9, 0.21], [0.55, 2.05, 0.21]], ribbon);
-  const g = new Group();
-  g.add(d.toMeshes({ ink }));
-  return g;
+
+  private animPose(a: Anim, time: number): Pose {
+    const ready: Pose = { ...NEUTRAL, arm: 0.95, crouch: 0.97, lean: 0.06, legFront: 0.25, legBack: -0.2 };
+    const t = a.t, i = a.impact, d = a.dur;
+    switch (a.kind) {
+      case 'light':
+      case 'counter': {
+        const wind = ease(t / (i * 0.6));
+        const swing = ease((t - i * 0.6) / (i * 0.4));
+        const back = ease((t - i - 0.08) / Math.max(0.05, d - i - 0.08));
+        const arm = 0.95 + (-0.8 - 0.95) * wind + (2.05 + 0.8) * swing + (0.95 - 2.05) * back;
+        return { ...ready, arm, lean: 0.06 - 0.12 * wind + 0.32 * swing - 0.26 * back, legFront: 0.25 + 0.4 * swing * (1 - back) };
+      }
+      case 'heavy': {
+        const wind = ease(t / (i * 0.75));
+        const swing = ease((t - i * 0.75) / (i * 0.25));
+        const back = ease((t - i - 0.12) / Math.max(0.05, d - i - 0.12));
+        const arm = 0.95 + (-1.5 - 0.95) * wind + (2.35 + 1.5) * swing + (0.95 - 2.35) * back;
+        return {
+          ...ready, arm, crouch: 0.97 - 0.07 * wind * (1 - swing) + 0.03 * swing,
+          lean: 0.06 - 0.2 * wind + 0.5 * swing - 0.36 * back, legFront: 0.25 + 0.55 * swing * (1 - back),
+        };
+      }
+      case 'cast': {
+        const raise = ease(t / (i * 0.7));
+        const fall = ease((t - i) / Math.max(0.05, d - i));
+        const flare = t < i ? ease(t / i) : 1 - ease((t - i) / 0.25);
+        return { ...ready, arm: 0.95 + 0.75 * raise - 0.75 * fall, lean: -0.12 * raise * (1 - fall), glow: flare, bob: 0.08 * raise * (1 - fall) };
+      }
+      case 'guard':
+        return { ...ready, arm: 1.6, crouch: 0.9, lean: -0.05, legFront: 0.45, legBack: -0.35 };
+      case 'dodge': {
+        const k = Math.sin(clamp01(t / d) * Math.PI);
+        return { ...ready, crouch: 0.97 - 0.12 * k, lean: -0.35 * k, legFront: 0.25 + 0.5 * k, legBack: -0.2 - 0.3 * k };
+      }
+      case 'parry': {
+        const k = Math.sin(clamp01(t / d) * Math.PI);
+        return { ...ready, arm: 0.95 + 1.45 * k, lean: 0.12 * k, glow: k };
+      }
+      case 'hit': {
+        const k = 1 - ease(t / d);
+        return { ...ready, arm: 0.95 - 0.6 * k, lean: -0.4 * k, crouch: 0.97 - 0.05 * k };
+      }
+      case 'stagger':
+        return { ...ready, arm: 0.25, lean: -0.32 + Math.sin(time * 5) * 0.04, crouch: 0.86, legFront: 0.5, legBack: -0.4 };
+    }
+  }
 }

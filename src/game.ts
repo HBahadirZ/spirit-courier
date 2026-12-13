@@ -2,6 +2,8 @@ import type { Input } from './core/input';
 import type { Stage } from './render/stage';
 import type { Hud } from './ui/hud';
 import { CameraRig } from './render/cameraRig';
+import { Effects } from './render/effects';
+import { PuzzleFeedback } from './world/puzzleFeedback';
 import { Backdrop } from './world/backdrop';
 import { Level } from './world/level';
 import { Courier } from './player/courier';
@@ -27,10 +29,12 @@ export class Game {
   private mode: Mode = 'title';
   private paused = false;
   private rig = new CameraRig();
+  private effects = new Effects();
   private backdrop: Backdrop;
   private chapter: ChapterDef = CHAPTER_1;
   private progress: Progress;
   private level!: Level;
+  private puzzles!: PuzzleFeedback;
   private courier: Courier;
   private spirit = new Spirit();
   private actors = new Map<string, EnemyActor[]>();
@@ -42,8 +46,8 @@ export class Game {
   constructor(private stage: Stage, private input: Input, private hud: Hud) {
     const pal = RIBBONBANK;
     this.backdrop = new Backdrop(stage, pal);
-    this.courier = new Courier(pal.ink);
-    stage.scene.add(this.backdrop.root, this.courier.view, this.spirit.view, this.spirit.tetherLine);
+    this.courier = new Courier();
+    stage.scene.add(this.backdrop.root, this.courier.view, this.spirit.view, this.spirit.tetherLine, this.effects.root);
     this.settings = loadSettings();
     this.rig.reducedMotion = this.settings.reducedMotion;
     this.progress = loadProgress() ?? newProgress(this.chapter.id, this.chapter.spawnX);
@@ -67,6 +71,7 @@ export class Game {
 
     this.level = new Level(this.chapter, RIBBONBANK, this.progress);
     this.stage.scene.add(this.level.root, this.level.spiritRoot);
+    this.puzzles = new PuzzleFeedback(this.chapter, this.level, this.effects, this.rig, this.hud);
     for (const enc of this.chapter.encounters) {
       if (has(p.resolved, enc.id)) continue;
       const list = enc.enemies.map((pl) => new EnemyActor(ENEMIES[pl.enemy], pl, RIBBONBANK.ink));
@@ -164,9 +169,18 @@ export class Game {
   private updateExplore(dt: number, simMs: number): void {
     const c = this.courier;
     const p = this.progress;
+    if (this.rig.revealing) {
+      // hold the player still while the camera shows what changed
+      c.freeze();
+      this.level.update(dt, c.box);
+      this.patrol(dt);
+      this.hud.setPrompt(null);
+      return;
+    }
     c.update(dt, this.input, this.level);
     this.level.update(dt, c.box);
     this.patrol(dt);
+    this.puzzles.update(dt, c.x, true);
 
     let prompt: string | null = null;
 
@@ -251,9 +265,15 @@ export class Game {
 
   private updateSpirit(dt: number): void {
     const s = this.spirit;
+    if (this.rig.revealing) {
+      this.level.update(dt, this.courier.box);
+      this.puzzles.update(dt, this.courier.x, false);
+      return;
+    }
     s.update(dt, this.input, this.level);
     this.level.update(dt, this.courier.box);
     this.patrol(dt);
+    this.puzzles.update(dt, this.courier.x, true);
     if (this.input.wasPressed('project')) { this.leaveSpirit(); return; }
 
     const sc = s.centre();
@@ -341,6 +361,7 @@ export class Game {
     this.encounter = new Encounter(def, enemies, {
       courier: this.courier,
       rig: this.rig,
+      effects: this.effects,
       hud: this.hud,
       progress: this.progress,
       windows: this.settings.wideTiming ? WIDE_WINDOWS : DEFAULT_WINDOWS,
@@ -363,6 +384,9 @@ export class Game {
       const at = Math.min(simMs, Math.max(simMs - 120, simMs - (wallNow - st.time)));
       presses.push({ kind: st.action === 'jump' ? 'dodge' : 'parry', simMs: at });
     }
+    // scripted courier: only advances its animation clock and interpolation history
+    this.courier.update(dt, this.input, this.level);
+    for (const list of this.actors.values()) for (const e of list) e.prevX = e.x;
     enc.update(dt, simMs, this.input, presses);
     if (enc.finished) {
       const id = enc.def.id;
@@ -378,7 +402,9 @@ export class Game {
 
   render(alpha: number, frameDt: number): void {
     const t = this.time;
-    this.courier.syncView(alpha, t);
+    const frozen = this.encounter?.frozen ?? false;
+    if (!this.paused && !frozen) this.effects.update(frameDt);
+    this.courier.syncView(alpha, t, frameDt);
     if (this.spirit.active) this.spirit.syncView(alpha, t);
     for (const list of this.actors.values()) for (const a of list) a.syncView(alpha, t);
     const target = this.mode === 'spirit'
@@ -387,7 +413,7 @@ export class Game {
     if (this.encounter) this.rig.focus = { x: this.rig.focus.x, y: 0 };
     this.rig.update(this.paused ? 0 : frameDt, target);
     this.rig.apply(this.stage.camera);
-    this.backdrop.update(this.stage.camera.position.x);
+    this.backdrop.update(this.stage.camera.position.x, t, this.rig.combatBlend);
     this.stage.render();
   }
 }

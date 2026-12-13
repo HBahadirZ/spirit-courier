@@ -2,6 +2,7 @@ import { ACTIONS, COUNTER, SPIRIT_TECHNIQUES } from '../content/actions';
 import type { EncounterDef, EnemyAttackDef, PlayerActionDef, PlayerActionId } from '../content/types';
 import type { Courier } from '../player/courier';
 import type { CameraRig } from '../render/cameraRig';
+import type { Effects } from '../render/effects';
 import type { Hud, MenuItem } from '../ui/hud';
 import type { Input } from '../core/input';
 import { add, has, type Progress } from '../core/save';
@@ -17,6 +18,7 @@ export interface DefensePress { kind: DefenseKind; simMs: number }
 export interface EncounterHost {
   courier: Courier;
   rig: CameraRig;
+  effects: Effects;
   hud: Hud;
   progress: Progress;
   windows: Windows;
@@ -41,6 +43,12 @@ interface StrikeState {
 const ENTER_MS = 1100;
 const EXIT_MS = 900;
 const RING_LEAD_MS = 750;
+const INK = '#302E34';
+const SPIRIT = '#9FE3EA';
+const GOLD = '#F1C76A';
+const BLOOD = '#B5523E';
+/** Hitstop lengths (GD-12 ~60 ms). The combat clock is frozen, so timing stays fair. */
+const STOP = { hit: 60, heavy: 85, parry: 80, counter: 90, hurt: 50 };
 
 const ease = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t));
 
@@ -76,6 +84,10 @@ export class Encounter {
   private counterHit = false;
 
   private tutorialStep = 0;
+  /** Combat-local clock = sim time minus accumulated hitstop. */
+  private frozenTotal = 0;
+  private freezeUntil = 0;
+  private heldPresses: DefensePress[] = [];
   private firstParryShown = false;
 
   constructor(readonly def: EncounterDef, readonly enemies: EnemyActor[], private host: EncounterHost) {
@@ -95,6 +107,7 @@ export class Encounter {
     this.fromX = courier.x;
     this.enemyFromX = this.enemies.map((e) => e.x);
     courier.scripted = true;
+    courier.combatStance = true;
     for (const e of this.enemies) e.state = 'combat';
     rig.side = this.def.cameraSide;
     rig.focus = { x: this.focusX(), y: 0 };
@@ -125,9 +138,30 @@ export class Encounter {
 
   // ------------------------------------------------------------------ update
 
+  /** Freeze the combat clock briefly on impact. */
+  private hitstop(ms: number): void {
+    this.freezeUntil = Math.max(this.freezeUntil, this.now + this.frozenTotal + ms);
+  }
+
+  get frozen(): boolean { return this.freezeUntil > this.now + this.frozenTotal; }
+
   update(dt: number, simMs: number, input: Input, presses: DefensePress[]): void {
-    this.now = simMs;
     const { courier, rig } = this.host;
+    if (simMs < this.freezeUntil) {
+      // hitstop: everything holds; presses made now count at the frozen instant
+      this.frozenTotal += dt * 1000;
+      this.now = simMs - this.frozenTotal;
+      courier.animSpeed = 0;
+      for (const p of presses) this.heldPresses.push({ kind: p.kind, simMs: this.now });
+      return;
+    }
+    courier.animSpeed = 1;
+    this.now = simMs - this.frozenTotal;
+    if (this.heldPresses.length) {
+      presses = [...this.heldPresses, ...presses];
+      this.heldPresses = [];
+    }
+    presses = presses.map((p) => ({ kind: p.kind, simMs: Math.min(this.now, p.simMs - this.frozenTotal) }));
     for (const e of this.enemies) e.updatePurify(dt);
 
     switch (this.phase) {
@@ -169,9 +203,11 @@ export class Encounter {
   private beginPlayerTurn(): void {
     const p = this.player;
     p.guarding = false;
+    this.host.courier.clearAnim();
     if (p.heavyCooldown > 0) p.heavyCooldown--;
     if (p.staggered) {
       p.staggered = false;
+      this.host.courier.play('stagger', 1000);
       this.popOnCourier('Staggered — turn lost', 'hurt');
       this.go('skip');
       return;
@@ -285,6 +321,9 @@ export class Encounter {
     }
     if (a.energyCost !== 0) spend(p, a.energyCost);
     if (a.cooldownTurns > 0) p.heavyCooldown = a.cooldownTurns + 1;
+    const first = a.strikes[0]?.atMs ?? a.durationMs * 0.5;
+    const kind = a.id === 'guard' ? 'guard' : a.id === 'heavy' ? 'heavy' : a.spirit ? 'cast' : 'light';
+    this.host.courier.play(kind, a.durationMs, first);
     this.actStrike = 0;
     this.go('act');
   }
@@ -296,15 +335,12 @@ export class Encounter {
     const t = this.t;
     // staff lunge or spirit cast pose
     if (a.lunge && target) {
-      const reach = target.x - 1.5 - this.def.playerStageX;
-      const out = ease(t / 260);
-      const back = ease((t - (a.durationMs - 320)) / 320);
+      // dash in during the wind-up, strike, then step back
+      const reach = target.x - 2.0 - this.def.playerStageX;
+      const firstAt = a.strikes[0].atMs;
+      const out = ease(t / (firstAt * 0.8));
+      const back = ease((t - (a.durationMs - 300)) / 300);
       courier.poseOffset.x = reach * (out - back);
-      courier.poseOffset.lean = -0.25 * out * (1 - back);
-    } else if (a.spirit) {
-      const k = Math.sin(Math.min(1, t / a.durationMs) * Math.PI);
-      courier.poseOffset.lean = 0.2 * k;
-      courier.poseOffset.y = 0.2 * k;
     }
     while (this.actStrike < a.strikes.length && t >= a.strikes[this.actStrike].atMs) {
       const s = a.strikes[this.actStrike++];
@@ -312,11 +348,24 @@ export class Encounter {
         const dealt = hitEnemy(target.combat, a.damageType, s.hp, s.posture);
         target.hitFlash();
         target.pose.flinch = 1;
-        this.host.rig.addShake(a.id === 'heavy' || a.id === 'passage_of_souls' ? 1 : 0.4);
+        const big = a.id === 'heavy' || a.id === 'passage_of_souls';
+        this.host.rig.addShake(big ? 1 : 0.4);
+        this.hitstop(big ? STOP.heavy : STOP.hit);
+        const fx = this.host.effects;
+        const hx = target.x - 0.3, hy = target.centreY;
+        if (a.spirit) {
+          fx.burst(hx, hy, SPIRIT, big ? 22 : 12, big ? 7 : 5, 1);
+          fx.pulse(hx, hy, SPIRIT, big ? 3 : 1.6);
+        } else {
+          fx.burst(hx, hy, INK, big ? 16 : 10, big ? 6.5 : 5, 1);
+          fx.slash(hx - 0.2, hy + 0.1, 1, '#FFF6E0', big ? 1.7 : 1.3, big ? -0.6 : -0.3);
+        }
         const mult = target.def.multipliers[a.damageType];
         this.popAt(target.x, target.centreY + 0.6, `${dealt.hp}${mult > 1 ? ' !' : mult < 1 ? ' ·resisted' : ''}`, 'dmg');
         if (!target.alive) {
           target.startPurify();
+          this.host.effects.pulse(target.x, target.centreY, GOLD, 2.8, 1.2);
+          this.host.effects.burst(target.x, target.centreY, GOLD, 18, 3, 0, 0.16);
           if (this.livingIdx().length === 0) return this.victory();
         }
       }
@@ -326,6 +375,7 @@ export class Encounter {
       courier.poseOffset.x = 0;
       courier.poseOffset.y = 0;
       courier.poseOffset.lean = 0;
+      if (a.id !== 'guard') courier.clearAnim();
       for (const e of this.enemies) {
         if (e.alive && settleStagger(e.combat, e.def.maxPosture)) this.popAt(e.x, e.centreY + 1, 'Staggered!', 'parry');
       }
@@ -390,15 +440,19 @@ export class Encounter {
     if (pending) {
       const toImpact = pending.markerMs - this.now;
       e.setRing(toImpact <= RING_LEAD_MS ? 1 - toImpact / RING_LEAD_MS : null);
-      const wind = toImpact < 450 ? 1 - toImpact / 450 : 0;
-      e.pose.lean = -0.35 * wind;
+      const wind = toImpact < 550 ? 1 - toImpact / 550 : 0;
+      e.pose.lean = -0.3 * wind;
+      e.pose.arm = -2.0 * ease(wind * 1.4);
     } else {
       e.setRing(null);
       e.pose.lean *= 0.85;
+      e.pose.arm *= 0.85;
     }
     // lunge toward the courier for 250 ms after each impact
     const lastImpact = Math.max(-Infinity, ...this.strikes.filter((s) => s.markerMs <= this.now).map((s) => s.markerMs));
-    e.pose.x = this.now - lastImpact < 250 ? -0.9 : e.pose.x * 0.85;
+    const sinceImpact = this.now - lastImpact;
+    e.pose.x = sinceImpact < 250 ? -0.9 : e.pose.x * 0.85;
+    if (sinceImpact < 160) e.pose.arm = 0.5;
 
     // apply strikes once their outcome is known
     for (const s of this.strikes) {
@@ -412,10 +466,15 @@ export class Encounter {
       const strikeDef = this.attack.strikes[this.strikes.indexOf(s)];
       const r = strikePlayer(this.player, strikeDef, outcome);
       e.setRing(null);
+      const fx = this.host.effects;
+      const cx = courier.x + 0.6, cy = courier.y + 1.4;
       if (outcome === 'parry') {
         e.combat.posture = Math.min(e.def.maxPosture, e.combat.posture + PARRY_POSTURE_TO_ATTACKER);
         this.popOnCourier(r.energyGain ? 'PARRY  +1 ◆' : 'PARRY', 'parry');
-        courier.poseOffset.lean = 0.15;
+        courier.play('parry', 260);
+        fx.burst(cx + 0.3, cy, GOLD, 14, 6, 0.5, 0.18);
+        fx.pulse(cx + 0.3, cy, GOLD, 1.4, 0.35);
+        this.hitstop(STOP.parry);
         this.host.rig.addShake(0.5);
         if (this.def.tutorial && !this.firstParryShown) {
           this.firstParryShown = true;
@@ -423,25 +482,31 @@ export class Encounter {
         }
       } else if (outcome === 'dodge') {
         this.popOnCourier('DODGE', 'dodge');
-        courier.poseOffset.x = -0.7;
+        courier.play('dodge', 320);
+        courier.poseOffset.x = -0.9;
+        fx.burst(courier.x, courier.y + 0.1, '#A89878', 6, 2.5, -1, 0.14);
       } else {
         this.popOnCourier(`-${r.hpLoss}${this.player.guarding ? ' (guarded)' : ''}`, 'hurt');
-        courier.poseOffset.lean = -0.2;
+        if (!this.player.guarding) courier.play('hit', 380);
+        fx.burst(cx, cy, this.player.guarding ? INK : BLOOD, this.player.guarding ? 6 : 10, 4.5, -1, 0.18);
+        this.hitstop(STOP.hurt);
         this.host.rig.addShake(0.8);
         if (this.player.hp <= 0) return this.defeat();
       }
     }
-    courier.poseOffset.x *= 0.88;
+    courier.poseOffset.x *= 0.9;
     courier.poseOffset.lean *= 0.88;
 
     const last = this.attack.strikes[this.attack.strikes.length - 1];
     if (this.strikes.every((s) => s.applied) && this.now >= this.attackAt + last.atMs + this.attack.recoverMs) {
       e.pose.lean = 0;
       e.pose.x = 0;
+      e.pose.arm = 0;
       const outcomes = this.strikes.map((s) => s.outcome ?? 'fail');
       if (earnsCounter(outcomes) && e.alive) {
         this.counterTarget = this.actorIdx;
         this.counterHit = false;
+        courier.play('counter', 700, 230);
         this.go('counter');
         this.popOnCourier('COUNTER', 'parry');
         return;
@@ -455,16 +520,22 @@ export class Encounter {
     const { courier } = this.host;
     const target = this.enemies[this.counterTarget];
     const t = this.t;
-    const reach = target.x - 1.5 - this.def.playerStageX;
+    const reach = target.x - 2.0 - this.def.playerStageX;
     courier.poseOffset.x = reach * (ease(t / 200) - ease((t - 450) / 250));
     if (!this.counterHit && t >= 230) {
       this.counterHit = true;
       const d = hitEnemy(target.combat, 'physical', COUNTER.hp, COUNTER.posture);
       target.hitFlash();
+      target.pose.flinch = 1;
       this.host.rig.addShake(1);
+      this.hitstop(STOP.counter);
+      this.host.effects.burst(target.x - 0.3, target.centreY, GOLD, 16, 6.5, 1);
+      this.host.effects.slash(target.x - 0.5, target.centreY + 0.1, 1, GOLD, 1.7, -0.5);
       this.popAt(target.x, target.centreY + 0.6, `${d.hp}`, 'dmg');
       if (!target.alive) {
         target.startPurify();
+        this.host.effects.pulse(target.x, target.centreY, GOLD, 2.8, 1.2);
+        this.host.effects.burst(target.x, target.centreY, GOLD, 18, 3, 0, 0.16);
         if (this.livingIdx().length === 0) return this.victory();
       }
     }
@@ -477,7 +548,10 @@ export class Encounter {
   }
 
   private endEnemyPhase(): void {
-    if (settleStagger(this.player, PLAYER_MAX_POSTURE)) this.popOnCourier('Posture broken!', 'hurt');
+    if (settleStagger(this.player, PLAYER_MAX_POSTURE)) {
+      this.popOnCourier('Posture broken!', 'hurt');
+      this.host.courier.play('stagger', 1000);
+    }
     this.beginPlayerTurn();
   }
 
@@ -496,6 +570,9 @@ export class Encounter {
   private finish(): void {
     const { courier, progress, hud, rig } = this.host;
     rig.combatBlend = 0;
+    courier.combatStance = false;
+    courier.clearAnim();
+    courier.animSpeed = 1;
     add(progress.resolved, this.def.id);
     progress.hp = this.player.hp;
     progress.energy = this.player.energy;

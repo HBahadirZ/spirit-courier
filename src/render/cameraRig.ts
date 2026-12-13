@@ -21,20 +21,41 @@ export class CameraRig {
   side: -1 | 1 = -1;
   reducedMotion = false;
   private shake = 0;
+  /** A one-shot pan to show the result of a puzzle action (GD-14 reveal). */
+  private reveal: { x: number; y: number; t: number; dur: number } | null = null;
   private time = 0;
   private pos = new Vector3();
   private look = new Vector3();
 
-  snap(x: number, y: number): void { this.fx = x; this.fy = y; }
+  snap(x: number, y: number): void { this.fx = x; this.fy = y; this.reveal = null; }
+
+  /** Pan to (x, y), hold, then return to the player over `seconds`. */
+  showReveal(x: number, y: number, seconds = 1.8): void {
+    this.reveal = { x, y, t: 0, dur: this.reducedMotion ? seconds * 0.6 : seconds };
+  }
+
+  get revealing(): boolean { return this.reveal !== null; }
 
   addShake(amount: number): void { if (!this.reducedMotion) this.shake = Math.max(this.shake, amount); }
 
   update(frameDt: number, target: { x: number; y: number; facing: number }): void {
     this.time += frameDt;
-    const tx = target.x + target.facing * LOOK_AHEAD;
-    const ty = Math.max(0, target.y * 0.6);
-    this.fx += (tx - this.fx) * (1 - Math.exp(-DAMP_X * frameDt));
-    this.fy += (ty - this.fy) * (1 - Math.exp(-DAMP_Y * frameDt));
+    let tx = target.x + target.facing * LOOK_AHEAD;
+    let ty = Math.max(0, target.y * 0.6);
+    let damp = 1;
+    if (this.reveal) {
+      const r = this.reveal;
+      r.t += frameDt;
+      if (r.t < r.dur * 0.75) {
+        tx = r.x;
+        ty = Math.max(0, r.y * 0.6);
+        damp = 0.7;
+      } else if (r.t >= r.dur) {
+        this.reveal = null;
+      }
+    }
+    this.fx += (tx - this.fx) * (1 - Math.exp(-DAMP_X * damp * frameDt));
+    this.fy += (ty - this.fy) * (1 - Math.exp(-DAMP_Y * damp * frameDt));
     this.shake = Math.max(0, this.shake - frameDt * 3);
   }
 

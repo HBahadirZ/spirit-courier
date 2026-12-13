@@ -19,4 +19,24 @@ const loop = new GameLoop({
 loop.start();
 
 // Dev-only inspection hook; removed from production builds by Vite.
-if (import.meta.env.DEV) Object.assign(window as object, { __game: game, __loop: loop, __input: input });
+if (import.meta.env.DEV) {
+  // Deterministic test harness: stop the loop and step the simulation by hand.
+  let simT = 0;
+  const key = (type: string, code: string) => window.dispatchEvent(new KeyboardEvent(type, { code }));
+  const step = (n = 1) => {
+    for (let i = 0; i < n; i++) { simT += 1000 / 60; game.update(1 / 60, simT); game.render(0, 1 / 60); }
+  };
+  Object.assign(window as object, {
+    __game: game, __loop: loop, __input: input,
+    __manual: () => { loop.stop(); simT = loop.simTime; },
+    step,
+    down: (c: string) => key('keydown', c),
+    up: (c: string) => key('keyup', c),
+    tap: (c: string) => { key('keydown', c); step(1); key('keyup', c); },
+    begin: () => {
+      const b = [...document.querySelectorAll<HTMLButtonElement>('.overlay button')].find((x) => /Begin|New/.test(x.textContent ?? ''));
+      b?.click();
+      (document.activeElement as HTMLElement | null)?.blur();
+    },
+  });
+}

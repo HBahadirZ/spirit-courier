@@ -13,6 +13,8 @@ type ActorState = 'patrol' | 'combat' | 'purifying' | 'gone';
 export class EnemyActor {
   readonly view = new Group();
   private figure: Group;
+  /** Warden's scythe arm, or the Wisp's ribbon tails; driven by pose.arm. */
+  private limb: Group;
   private ring: Group;
   private weakGlyph: Group;
   private motes: Group;
@@ -27,13 +29,15 @@ export class EnemyActor {
   private idleT = 0;
   private purifyT = 0;
   /** Combat pose offsets driven by the encounter. */
-  readonly pose = { x: 0, lean: 0, flinch: 0 };
+  readonly pose = { x: 0, lean: 0, flinch: 0, arm: 0 };
   private flash = 0;
 
   constructor(readonly def: EnemyDef, readonly place: EncounterEnemyPlacement, ink: string) {
     this.combat = newEnemyCombat(def);
     this.x = this.prevX = place.x;
-    this.figure = def.id === 'ribbon_wisp' ? buildWisp() : buildWarden(ink);
+    const built = def.id === 'ribbon_wisp' ? buildWisp() : buildWarden(ink);
+    this.figure = built.group;
+    this.limb = built.limb;
     if (def.floating) this.y = 0.6;
     this.ring = buildRing();
     this.ring.visible = false;
@@ -110,6 +114,7 @@ export class EnemyActor {
     this.state = 'combat';
     this.view.visible = true;
     this.figure.scale.set(1, 1, 1);
+    this.pose.arm = 0;
     this.motes.visible = false;
     this.figure.traverse((o) => {
       const m = (o as { material?: { opacity: number; transparent: boolean; depthTest: boolean; depthWrite: boolean } }).material;
@@ -127,13 +132,21 @@ export class EnemyActor {
     this.figure.rotation.z = this.pose.lean * this.facing + breathe - this.pose.flinch * 0.25 * this.facing;
     this.flash = Math.max(0, this.flash - 0.08);
     this.figure.position.x = -this.flash * 0.15 * this.facing;
+    if (this.def.id === 'ribbon_wisp') {
+      const k = 1 + Math.max(0, -this.pose.arm) * 0.35;
+      this.limb.scale.set(k, k + Math.sin(time * 6) * 0.05, 1);
+      this.limb.rotation.z = Math.sin(time * 3) * 0.08 + Math.max(0, this.pose.arm) * 0.5;
+    } else {
+      const idle = this.state === 'patrol' ? Math.sin(time * 1.5) * 0.06 : 0;
+      this.limb.rotation.z = this.pose.arm + idle;
+    }
     this.ring.position.set(0, this.height * 0.55, 0.5);
     this.weakGlyph.position.set(0, this.height + 0.7, 0.5);
     this.weakGlyph.rotation.z = time * 0.6;
   }
 }
 
-function buildWarden(ink: string): Group {
+function buildWarden(ink: string): { group: Group; limb: Group } {
   const d = new Drawing();
   const reed = '#8C8A5A';
   const W = 0.05;
@@ -154,31 +167,40 @@ function buildWarden(ink: string): Group {
     const x = -0.24 + i * 0.12;
     d.line([[x, 2.55, 0.14], [x * 1.6, 3.0 + (i % 2) * 0.15, 0.14]], 0.03);
   }
-  // reed scythe arm
-  d.line([[-0.55, 1.6, 0.2], [-1.15, 0.9, 0.2]], 0.07);
-  d.face([[-1.15, 0.9, 0.21], [-1.55, 1.5, 0.21], [-1.2, 1.05, 0.21]], shade(reed, 1.2));
   const g = new Group();
   g.add(d.toMeshes({ ink }));
-  return g;
+  // reed scythe arm, pivoting at the shoulder (local x points toward the courier = -x)
+  const a = new Drawing();
+  a.line([[0, 0, 0.2], [-0.6, -0.7, 0.2]], 0.07);
+  a.face([[-0.6, -0.7, 0.21], [-1.0, -0.1, 0.21], [-0.65, -0.55, 0.21]], shade(reed, 1.2));
+  a.line([[-0.6, -0.7, 0.22], [-1.0, -0.1, 0.22]], 0.035);
+  const limb = new Group();
+  limb.add(a.toMeshes({ ink }));
+  limb.position.set(-0.55, 1.6, 0);
+  g.add(limb);
+  return { group: g, limb };
 }
 
-function buildWisp(): Group {
+function buildWisp(): { group: Group; limb: Group } {
   const d = new Drawing();
   const body = circlePts(0, 0.9, 0.45, 0.1, 14, 0.55);
   d.shape(body, SPIRIT_COLOR, 0.05);
   d.face(circlePts(-0.12, 1.0, 0.07, 0.12, 8), '#253238');
   d.face(circlePts(0.12, 1.0, 0.07, 0.12, 8), '#253238');
-  // trailing ribbons
-  const ribbons: [number, number][] = [[-0.3, 0.45], [0, 0.35], [0.3, 0.45]];
-  for (const [rx, ry] of ribbons) {
-    d.line([[rx, ry, 0.08], [rx * 1.6, ry - 0.4, 0.08], [rx * 1.2, ry - 0.8, 0.08]], 0.09);
-  }
   d.face([[-0.5, 1.3, 0.11], [0.5, 1.2, 0.11], [0.45, 1.32, 0.11], [-0.5, 1.42, 0.11]], '#6B4E8A');
+  // trailing ribbons, pivoting under the body
+  const r = new Drawing();
+  const ribbons: [number, number][] = [[-0.3, 0], [0, -0.1], [0.3, 0]];
+  for (const [rx, ry] of ribbons) {
+    r.line([[rx, ry, 0.08], [rx * 1.6, ry - 0.4, 0.08], [rx * 1.2, ry - 0.8, 0.08]], 0.09);
+  }
+  const limb = new Group();
+  limb.add(r.toMeshes({ ink: '#6B4E8A' }));
+  limb.position.set(0, 0.45, 0);
   const g = new Group();
-  const m = d.toMeshes({ ink: SPIRIT_INK });
-  g.add(m);
+  g.add(d.toMeshes({ ink: SPIRIT_INK }), limb);
   ghostify(g, 0.85, 5);
-  return g;
+  return { group: g, limb };
 }
 
 function buildRing(): Group {

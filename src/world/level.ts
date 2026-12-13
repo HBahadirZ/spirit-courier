@@ -72,6 +72,9 @@ export class Level {
     this.syncViews();
   }
 
+  /** Centre x of the pushable block. */
+  get blockX(): number { return (this.block.minX + this.block.maxX) / 2; }
+
   get gateSolved(): boolean { return has(this.progress.flags, `${this.def.id}.gate`); }
   get bridgeActive(): boolean { return has(this.progress.flags, this.def.bridge.flag); }
 

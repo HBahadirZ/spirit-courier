@@ -1,5 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Group, Line, LineBasicMaterial } from 'three';
-import { buildCourierFigure } from './courier';
+import { CourierRig, NEUTRAL } from './rig';
 import { ghostify } from '../render/ghost';
 import { moveBody } from '../world/collision';
 import { SPIRIT_COLOR, SPIRIT_INK, SOUL_GOLD, type Level } from '../world/level';
@@ -35,7 +35,9 @@ export class Spirit {
   facing: 1 | -1 = 1;
 
   constructor() {
-    this.figure = buildCourierFigure(SPIRIT_INK, { cloak: SPIRIT_COLOR, skin: '#E8FBFF', ribbon: SOUL_GOLD, staff: null });
+    const rig = new CourierRig({ cloak: SPIRIT_COLOR, skin: '#E8FBFF', ribbon: SOUL_GOLD, ink: SPIRIT_INK, staff: SPIRIT_INK, glow: SOUL_GOLD });
+    rig.apply({ ...NEUTRAL, arm: 0.6, legFront: 0.35, legBack: 0.15, lean: 0.12, glow: 0.4 }, 1);
+    this.figure = rig.root;
     this.figure.scale.setScalar(0.75);
     ghostify(this.figure, 0.75, 25);
     const geo = new BufferGeometry();
