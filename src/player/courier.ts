@@ -23,7 +23,7 @@ export const BODY_H = 1.8;
 type State = 'normal' | 'hang' | 'climb' | 'push';
 
 /** Timed combat/cinematic animations layered over the state pose. */
-export type AnimKind = 'light' | 'heavy' | 'cast' | 'guard' | 'dodge' | 'parry' | 'hit' | 'stagger' | 'counter';
+export type AnimKind = 'light' | 'heavy' | 'cast' | 'guard' | 'dodge' | 'parry' | 'hit' | 'stagger' | 'counter' | 'bow';
 
 interface Anim { kind: AnimKind; t: number; dur: number; impact: number }
 
@@ -34,6 +34,10 @@ export class Courier {
   readonly view = new Group();
   readonly rig = new CourierRig();
   private anim: Anim | null = null;
+  /** The body settles into a kneel while the spirit is projected. */
+  kneeling = false;
+  /** Seconds left of the landing squash. */
+  private landT = 0;
   /** Combat stance: staff held ready instead of planted. */
   combatStance = false;
   private pushing: string | null = null;
@@ -188,6 +192,8 @@ export class Courier {
     if (!wasGrounded && this.grounded && fallSpeed > 6) {
       sfx.play('land', { vol: Math.min(1, 0.4 + (fallSpeed - 6) / 10), vary: 1.5 });
     }
+    if (!wasGrounded && this.grounded && fallSpeed > 3) this.landT = Math.min(0.2, 0.08 + fallSpeed * 0.01);
+    this.landT = Math.max(0, this.landT - dt);
     this.walkPhase += Math.abs(this.vx) * dt * 2.2;
 
     // remember a safe grounded spot for void recovery
@@ -259,47 +265,57 @@ export class Courier {
     this.view.scale.x = this.facing;
     const target = this.anim ? this.animPose(this.anim, time) : this.statePose(time);
     target.lean += this.poseOffset.lean;
-    const k = this.anim ? 1 - Math.exp(-28 * frameDt) : 1 - Math.exp(-14 * frameDt);
-    this.rig.apply(target, this.animSpeed === 0 ? 0 : k);
+    const k = this.anim ? 1 - Math.exp(-28 * frameDt) : this.kneeling ? 1 - Math.exp(-9 * frameDt) : 1 - Math.exp(-14 * frameDt);
+    this.rig.apply(target, this.animSpeed === 0 ? 0 : k, this.animSpeed === 0 ? 0 : frameDt);
   }
 
   private statePose(time: number): Pose {
     const p: Pose = { ...NEUTRAL };
     const run = Math.min(1, Math.abs(this.vx) / RUN_SPEED);
     const phase = this.walkPhase * Math.PI;
+    if (this.kneeling) {
+      return { ...p, kneel: 1, head: 0.15 + Math.sin(time * 1.3) * 0.03, glow: 0.25 };
+    }
     if (this.state === 'hang') {
-      return { ...p, arm: 2.9, legFront: 0.15, legBack: -0.1, lean: -0.05 };
+      return { ...p, arm: 2.9, twoHand: 1, stow: 1, legFront: 0.15, legBack: -0.1, lean: -0.05, hem: 0.1 };
     }
     if (this.state === 'climb') {
-      return { ...p, arm: 2.2, crouch: 0.88, legFront: 0.9, legBack: 0.3, lean: 0.3 };
+      return { ...p, arm: 2.2, twoHand: 1, stow: 1, crouch: 0.88, legFront: -0.9, legBack: 0.3, lean: 0.3 };
     }
     if (this.state === 'push') {
       return {
-        ...p, lean: 0.38, arm: 1.45, crouch: 0.95,
-        legFront: Math.sin(phase) * 0.45 - 0.25, legBack: -Math.sin(phase) * 0.45 - 0.35,
+        ...p, lean: 0.38, arm: 2.05, twoHand: 1, stow: 1, crouch: 0.95,
+        legFront: Math.sin(phase) * 0.45 + 0.25, legBack: -Math.sin(phase) * 0.45 + 0.35,
       };
     }
     if (!this.grounded) {
       const rising = this.vy > 0;
-      return { ...p, arm: rising ? 0.7 : 0.35, legFront: 0.6, legBack: -0.25, lean: rising ? 0.05 : -0.05 };
+      return {
+        ...p, arm: rising ? 0.7 : 0.35, offArm: rising ? -0.3 : 0.9, legFront: rising ? -0.7 : -0.2, legBack: rising ? 0.3 : 0.15,
+        lean: rising ? 0.05 : -0.05, hem: rising ? -0.15 : 0.35,
+      };
     }
     if (this.combatStance) {
-      return { ...p, arm: 0.95, crouch: 0.97 + Math.sin(time * 2.4) * 0.01, lean: 0.06, legFront: 0.25, legBack: -0.2 };
+      return { ...p, arm: 0.95, offArm: 0.75, crouch: 0.97 + Math.sin(time * 2.4) * 0.01, lean: 0.06, legFront: 0.25, legBack: -0.2 };
     }
     const breathe = Math.sin(time * 2) * 0.012;
+    const land = this.landT > 0 ? Math.sin((this.landT / 0.2) * Math.PI) : 0;
     return {
       ...p,
-      lean: 0.14 * run,
+      lean: 0.14 * run + land * 0.12,
       arm: 0.08 + run * (0.2 + Math.sin(phase) * 0.15),
+      offArm: 0.1 - Math.sin(phase) * 0.55 * run,
       legFront: Math.sin(phase) * 0.65 * run,
       legBack: -Math.sin(phase) * 0.65 * run,
-      bob: run * Math.abs(Math.sin(phase)) * 0.05 + breathe,
-      crouch: 1 + breathe,
+      bob: run * Math.abs(Math.sin(phase)) * 0.05 + breathe * 0.5,
+      crouch: 1 + breathe - land * 0.12,
+      head: -breathe * 1.5,
+      hem: 0.3 * run + land * 0.1,
     };
   }
 
   private animPose(a: Anim, time: number): Pose {
-    const ready: Pose = { ...NEUTRAL, arm: 0.95, crouch: 0.97, lean: 0.06, legFront: 0.25, legBack: -0.2 };
+    const ready: Pose = { ...NEUTRAL, arm: 0.95, offArm: 0.75, crouch: 0.97, lean: 0.06, legFront: 0.25, legBack: -0.2 };
     const t = a.t, i = a.impact, d = a.dur;
     switch (a.kind) {
       case 'light':
@@ -316,7 +332,7 @@ export class Courier {
         const back = ease((t - i - 0.12) / Math.max(0.05, d - i - 0.12));
         const arm = 0.95 + (-1.5 - 0.95) * wind + (2.35 + 1.5) * swing + (0.95 - 2.35) * back;
         return {
-          ...ready, arm, crouch: 0.97 - 0.07 * wind * (1 - swing) + 0.03 * swing,
+          ...ready, arm, twoHand: 1 - back, crouch: 0.97 - 0.07 * wind * (1 - swing) + 0.03 * swing,
           lean: 0.06 - 0.2 * wind + 0.5 * swing - 0.36 * back, legFront: 0.25 + 0.55 * swing * (1 - back),
         };
       }
@@ -327,7 +343,7 @@ export class Courier {
         return { ...ready, arm: 0.95 + 0.75 * raise - 0.75 * fall, lean: -0.12 * raise * (1 - fall), glow: flare, bob: 0.08 * raise * (1 - fall) };
       }
       case 'guard':
-        return { ...ready, arm: 1.6, crouch: 0.9, lean: -0.05, legFront: 0.45, legBack: -0.35 };
+        return { ...ready, arm: 1.6, twoHand: 1, crouch: 0.9, lean: -0.05, legFront: 0.45, legBack: -0.35 };
       case 'dodge': {
         const k = Math.sin(clamp01(t / d) * Math.PI);
         return { ...ready, crouch: 0.97 - 0.12 * k, lean: -0.35 * k, legFront: 0.25 + 0.5 * k, legBack: -0.2 - 0.3 * k };
@@ -340,8 +356,12 @@ export class Courier {
         const k = 1 - ease(t / d);
         return { ...ready, arm: 0.95 - 0.6 * k, lean: -0.4 * k, crouch: 0.97 - 0.05 * k };
       }
+      case 'bow': {
+        const k = Math.sin(clamp01(t / d) * Math.PI);
+        return { ...NEUTRAL, arm: 0.05, crouch: 1 - 0.04 * k, head: 0.55 * k, lean: 0.12 * k, glow: 0.6 * k };
+      }
       case 'stagger':
-        return { ...ready, arm: 0.25, lean: -0.32 + Math.sin(time * 5) * 0.04, crouch: 0.86, legFront: 0.5, legBack: -0.4 };
+        return { ...ready, arm: 0.25, offArm: -0.1, head: 0.3, lean: -0.32 + Math.sin(time * 5) * 0.04, crouch: 0.86, legFront: 0.5, legBack: -0.4 };
     }
   }
 }

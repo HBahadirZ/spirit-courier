@@ -40,6 +40,43 @@ if (import.meta.env.DEV) {
     down: (c: string) => key('keydown', c),
     up: (c: string) => key('keyup', c),
     tap: (c: string) => { key('keydown', c); step(1); key('keyup', c); },
+    /** Close-up still of point (x, y): camera offset (dx, dy, dz) from it. Call after __manual(). */
+    shot: (x: number, y: number, dx: number, dy: number, dz: number, fov = 30) => {
+      const st = (game as unknown as { stage: { camera: import('three').PerspectiveCamera; renderer: import('three').WebGLRenderer; scene: import('three').Scene } }).stage;
+      const c = st.camera;
+      c.position.set(x + dx, y + dy, dz);
+      c.fov = fov;
+      c.updateProjectionMatrix();
+      c.lookAt(x, y, 0);
+      st.renderer.render(st.scene, c);
+    },
+    /** Jump to chapter `ch` at x with a fresh save state (dev only). */
+    goto: (ch: string, x: number, unlocks: string[] = []) => {
+      const g = game as unknown as { loadChapter(p: unknown): void; mode: string };
+      g.loadChapter({ version: 1, chapter: ch, spawnX: x, spawnY: 0, hp: 100, maxHp: 100, energy: 6, maxEnergy: 6, unlocks, flags: [], resolved: [], memories: [] });
+      g.mode = 'explore';
+      hud.hideOverlay();
+    },
+    /** Run each capture function and tile the frames into one overlay image (click to hide). */
+    grid: (shots: (() => void)[], cols = 3) => {
+      const gl = stage.renderer.domElement;
+      const W = gl.width / 2, H = gl.height / 2;
+      const n = shots.length, c = Math.min(n, cols);
+      const cv = document.createElement('canvas');
+      cv.width = W * c; cv.height = H * Math.ceil(n / c);
+      const cx = cv.getContext('2d')!;
+      shots.forEach((f, i) => { f(); cx.drawImage(gl, (i % c) * W, Math.floor(i / c) * H, W, H); });
+      let el = document.getElementById('__sheet') as HTMLImageElement | null;
+      if (!el) {
+        el = document.createElement('img');
+        el.id = '__sheet';
+        el.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#222;z-index:99999';
+        el.onclick = () => { el!.style.display = 'none'; };
+        document.body.appendChild(el);
+      }
+      el.src = cv.toDataURL();
+      el.style.display = 'block';
+    },
     begin: () => {
       const b = [...document.querySelectorAll<HTMLButtonElement>('.overlay button')].find((x) => /Begin|New/.test(x.textContent ?? ''));
       b?.click();

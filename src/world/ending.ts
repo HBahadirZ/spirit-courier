@@ -78,7 +78,10 @@ export class Ending {
     setOpacity(this.gateGlow, 0);
     this.root.add(this.gateGlow);
 
-    this.mara = new CourierRig({ cloak: '#E9DDB8', skin: '#F6EBDA', ribbon: '#C9503C', ink: '#4FA9C4', staff: '#4FA9C4', glow: GOLD });
+    this.mara = new CourierRig(
+      { cloak: '#E9DDB8', skin: '#F6EBDA', ribbon: '#B65D4C', ink: '#4FA9C4', staff: '#4FA9C4', glow: GOLD, trousers: '#C99A7A', hair: '#3A3440', boots: '#B98E6E', trim: '#C99A7A' },
+      { hat: false, staff: false, hair: 'tied', longCoat: true, double: true },
+    );
     this.mara.root.scale.setScalar(0.94);
     ghostify(this.mara.root, 0.9, 21);
     this.mara.root.visible = false;
@@ -142,7 +145,10 @@ export class Ending {
     const ph = time * 7;
     this.mara.apply({
       ...NEUTRAL,
-      arm: walking ? 0.2 : 0.08,
+      arm: walking ? 0.2 + Math.sin(ph) * 0.25 : this.t < RISE_AT ? 1.0 : 0.08,
+      offArm: walking ? 0.1 - Math.sin(ph) * 0.3 : 0.1,
+      head: walking ? 0 : 0.12,
+      hem: walking ? 0.25 : 0.05,
       legFront: walking ? Math.sin(ph) * 0.4 : 0,
       legBack: walking ? -Math.sin(ph) * 0.4 : 0,
       lean: this.t >= RISE_AT ? -0.15 : 0.04,

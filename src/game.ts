@@ -112,6 +112,7 @@ export class Game {
       this.actors.set(enc.id, list);
     }
     this.spirit.release();
+    this.courier.kneeling = false;
     this.setSpiritView(false);
     this.courier.scripted = false;
     this.courier.place(p.spawnX, p.spawnY);
@@ -370,6 +371,7 @@ export class Game {
   private enterSpirit(): void {
     const c = this.courier;
     c.freeze();
+    c.kneeling = true;
     this.spirit.project(c.x, c.y, c.facing, this.level);
     sfx.play('spirit_out');
     this.setSpiritView(true);
@@ -380,6 +382,7 @@ export class Game {
 
   private leaveSpirit(): void {
     this.spirit.release();
+    this.courier.kneeling = false;
     sfx.play('spirit_in');
     this.setSpiritView(false);
     this.mode = 'explore';
@@ -449,6 +452,7 @@ export class Game {
     this.level.markSanctuaryUsed(id);
     sfx.play('rest');
     sfx.duck(2);
+    this.courier.play('bow', 900);
     const ok = saveProgress(p);
     this.hud.say(ok ? 'Rested. Life and spirit restored — progress saved.' : 'Rested. (Saving is unavailable in this browser.)', 3.5);
   }
