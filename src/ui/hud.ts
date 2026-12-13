@@ -183,9 +183,10 @@ export class Hud {
     }
   }
 
-  showOverlay(title: string, body: string, buttons: OverlayButton[], cls = ''): void {
+  /** `art` is trusted inline SVG authored in src/ui/vignettes.ts. */
+  showOverlay(title: string, body: string, buttons: OverlayButton[], cls = '', art?: string): void {
     this.overlay.className = `overlay show ${cls}`;
-    this.overlayCard.innerHTML = '';
+    this.overlayCard.innerHTML = art ?? '';
     el('h2', '', this.overlayCard).textContent = title;
     if (body) {
       for (const para of body.split('\n')) el('p', '', this.overlayCard).textContent = para;

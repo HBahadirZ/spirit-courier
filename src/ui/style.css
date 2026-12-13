@@ -110,3 +110,6 @@ html, body {
 .overlay.title { background: rgba(232, 217, 186, 0.35); }
 .overlay.title .card { background: rgba(40, 36, 46, 0.85); }
 .overlay.memory .card { background: rgba(52, 84, 96, 0.92); }
+.overlay .vignette { display: block; width: min(100%, 420px); height: auto; margin: -4px auto 8px; animation: vignette-in 1.2s ease-out both; }
+@keyframes vignette-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .overlay .vignette { animation: none; } }

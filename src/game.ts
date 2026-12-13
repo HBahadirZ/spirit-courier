@@ -7,6 +7,7 @@ import { PuzzleFeedback } from './world/puzzleFeedback';
 import { Backdrop } from './world/backdrop';
 import { Level } from './world/level';
 import { Ending } from './world/ending';
+import { VIGNETTES } from './ui/vignettes';
 import { Courier } from './player/courier';
 import { Spirit } from './player/spirit';
 import { EnemyActor } from './combat/enemyActor';
@@ -482,7 +483,7 @@ export class Game {
     this.mode = 'memory';
     sfx.play('memory');
     this.hud.setPrompt(null);
-    this.hud.showOverlay(m.title, m.text, [{ label: 'Continue', onClick: () => this.closeMemory() }], 'memory');
+    this.hud.showOverlay(m.title, m.text, [{ label: 'Continue', onClick: () => this.closeMemory() }], 'memory', VIGNETTES[m.id]);
   }
 
   private closeMemory(): void {
