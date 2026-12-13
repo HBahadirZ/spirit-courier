@@ -26,6 +26,8 @@ export class EnemyActor {
   private ringTarget: Group;
   private weakGlyph: Group;
   private motes: Group;
+  /** Corruption: ink threads binding the spirit to the ground; they snap when it is purified. */
+  private threads: Group;
   combat: EnemyCombat;
   state: ActorState = 'patrol';
   x: number;
@@ -61,7 +63,8 @@ export class EnemyActor {
     this.weakGlyph.visible = false;
     this.motes = buildMotes();
     this.motes.visible = false;
-    this.view.add(this.body, this.ring, this.ringTarget, this.weakGlyph, this.motes);
+    this.threads = buildThreads(this.height, this.y, def.scale ?? 1, place.x);
+    this.view.add(this.body, this.threads, this.ring, this.ringTarget, this.weakGlyph, this.motes);
   }
 
   get alive(): boolean { return this.combat.hp > 0; }
@@ -116,6 +119,7 @@ export class EnemyActor {
     this.weakGlyph.visible = false;
     this.motes.visible = true;
     ghostify(this.figure, 1, 5);
+    ghostify(this.threads, 1, 6);
   }
 
   /** Returns true while the purification animation is still playing. */
@@ -124,6 +128,10 @@ export class EnemyActor {
     this.purifyT += dt;
     const t = Math.min(1, this.purifyT / (this.def.phases?.length ? 2.5 : 1.2));
     setOpacity(this.figure, 1 - t);
+    // the threads let go first: each strand drops and thins in the first third
+    const snap = Math.min(1, t * 3);
+    setOpacity(this.threads, 1 - snap);
+    this.threads.children.forEach((s, i) => { s.scale.y = 1 - snap * 0.7; s.rotation.z = s.userData.base + snap * (i % 2 ? 0.6 : -0.6); });
     this.figure.scale.set(1 - t * 0.3, 1 + t * 0.4, 1);
     // pale gold ribbons unwind upward, each on its own speed and sway
     this.motes.children.forEach((r, i) => {
@@ -150,6 +158,11 @@ export class EnemyActor {
     this.figure.scale.set(1, 1, 1);
     this.pose.arm = 0;
     this.motes.visible = false;
+    for (const g of [this.threads]) g.traverse((o) => {
+      const m = (o as { material?: { opacity: number; transparent: boolean; depthTest: boolean; depthWrite: boolean } }).material;
+      if (m) { m.opacity = 1; m.transparent = false; m.depthTest = true; m.depthWrite = true; }
+    });
+    this.threads.children.forEach((s) => { s.scale.y = 1; s.rotation.z = s.userData.base; });
     this.figure.traverse((o) => {
       const m = (o as { material?: { opacity: number; transparent: boolean; depthTest: boolean; depthWrite: boolean } }).material;
       if (m) { m.opacity = 1; m.depthTest = true; if (!this.ghostly) { m.transparent = false; m.depthWrite = true; } }
@@ -178,6 +191,11 @@ export class EnemyActor {
     } else {
       const idle = this.state === 'patrol' ? Math.sin(time * 1.5) * 0.06 : 0;
       this.limb.rotation.z = this.pose.arm * this.armScale + idle;
+    }
+    if (this.state !== 'purifying') {
+      // strands sway a little, tugging harder while the spirit winds up
+      const tug = Math.max(0, -this.pose.arm) * 0.05;
+      this.threads.children.forEach((s, i) => { s.rotation.z = s.userData.base + Math.sin(time * 1.4 + i * 1.9) * 0.05 + tug * (i % 2 ? 1 : -1); });
     }
     this.ring.position.set(0, this.height * 0.55, 0.5);
     this.ringTarget.position.copy(this.ring.position);
@@ -223,6 +241,47 @@ function buildWeakness(def: EnemyDef): Group {
   }
   const g = d.toMeshes({ ink: SOUL_GOLD });
   ghostify(g, 0.95, 26);
+  return g;
+}
+
+const THREAD_INK = '#3E2C52';
+
+/** Three uneven tapered ink strands from the body down to the ground, each a pivot at its root. */
+const THREAD_LAYOUT = [
+  { side: -1, root: 0.2, h: 0.42, reach: 1.25 },
+  { side: 1, root: 0.16, h: 0.5, reach: 0.85 },
+  { side: 1, root: 0.28, h: 0.3, reach: 1.7 },
+];
+function buildThreads(height: number, y: number, scale: number, seed: number): Group {
+  const g = new Group();
+  THREAD_LAYOUT.forEach((L, i) => {
+    const side = L.side;
+    const rootX = side * L.root * scale;
+    const rootY = height * (L.h + ((i + Math.floor(seed)) % 2) * 0.06);
+    const len = rootY + y; // reaches the ground under floating spirits too
+    const reach = side * L.reach * scale;
+    const d = new Drawing();
+    const segs = 7;
+    const pt = (k: number): [number, number] => {
+      const t = k / segs;
+      return [reach * Math.pow(t, 0.8) + Math.sin(t * 5 + i * 2.1) * 0.06, -len * t * t * 0.35 - len * t * 0.65];
+    };
+    for (let k = 0; k < segs; k++) {
+      const [x0, y0] = pt(k), [x1, y1] = pt(k + 1);
+      const w0 = 0.032 * (1 - k / segs) + 0.01, w1 = 0.032 * (1 - (k + 1) / segs) + 0.01;
+      d.face([[x0 - w0, y0, 0], [x0 + w0, y0, 0], [x1 + w1, y1, 0], [x1 - w1, y1, 0]], THREAD_INK);
+    }
+    // pinned: a small stake where the thread meets the ground
+    const [ex, ey] = pt(segs);
+    d.face([[ex - 0.07, ey + 0.02, 0], [ex + 0.07, ey + 0.02, 0], [ex, ey - 0.16, 0]], THREAD_INK);
+    d.face([[ex - 0.1, ey + 0.08, 0], [ex + 0.1, ey + 0.08, 0], [ex + 0.07, ey, 0], [ex - 0.07, ey, 0]], THREAD_INK);
+    // a small knot where the thread bites into the body
+    d.face(circlePts(0, 0, 0.06 * scale, 0, 6), THREAD_INK);
+    const s = d.toMeshes({ ink: THREAD_INK });
+    s.position.set(rootX, rootY, 0.32);
+    s.userData.base = 0;
+    g.add(s);
+  });
   return g;
 }
 
