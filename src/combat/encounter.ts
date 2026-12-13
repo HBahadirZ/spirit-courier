@@ -533,7 +533,7 @@ export class Encounter {
     const pending = this.strikes.find((s) => !s.applied && s.markerMs > this.now);
     if (pending) {
       const toImpact = pending.markerMs - this.now;
-      e.setRing(toImpact <= RING_LEAD_MS ? 1 - toImpact / RING_LEAD_MS : null);
+      e.setRing(toImpact <= RING_LEAD_MS ? 1 - toImpact / RING_LEAD_MS : null, toImpact <= this.host.windows.dodgeMs);
       if (toImpact <= RING_LEAD_MS && !pending.rang) {
         pending.rang = true;
         sfx.play('telegraph', { rate: e.def.phases?.length ? 0.8 : 1 });

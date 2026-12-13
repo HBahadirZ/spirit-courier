@@ -200,6 +200,22 @@ export class Hud {
     });
   }
 
+  /** Controller / keyboard navigation for overlay buttons: move focus by `dir`. */
+  moveOverlayFocus(dir: 1 | -1): void {
+    const btns = [...this.overlayCard.querySelectorAll('button')];
+    if (!btns.length) return;
+    const i = btns.indexOf(document.activeElement as HTMLButtonElement);
+    btns[(i + dir + btns.length) % btns.length].focus();
+    sfx.click();
+  }
+
+  /** Press the focused overlay button (or the first one). */
+  activateOverlay(): void {
+    const btns = [...this.overlayCard.querySelectorAll('button')];
+    const focused = btns.find((b) => b === document.activeElement) ?? btns[0];
+    focused?.click();
+  }
+
   hideOverlay(): void { this.overlay.className = 'overlay'; }
   get overlayOpen(): boolean { return this.overlay.classList.contains('show'); }
 }

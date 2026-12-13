@@ -18,8 +18,24 @@ const BINDINGS: Record<string, Action> = {
   Backspace: 'back',
 };
 
+/**
+ * Standard-mapping gamepad: A jump/dodge, X interact, Y project/parry,
+ * B back, Start pause, d-pad or left stick to move. Shoulders mirror X and Y
+ * so parry and dodge can sit under different hands.
+ */
+const PAD_BUTTONS: [number, Action][] = [
+  [0, 'jump'], [1, 'back'], [2, 'interact'], [3, 'project'],
+  [4, 'project'], [5, 'interact'], [9, 'pause'], [8, 'pause'],
+  [12, 'up'], [13, 'down'], [14, 'left'], [15, 'right'],
+];
+const STICK_DEAD = 0.45;
+
 export class Input {
   private held = new Set<Action>();
+  /** actions currently held by the gamepad (kept apart so keyboard keyup never cancels them) */
+  private padHeld = new Set<Action>();
+  /** true once any pad button has been pressed this session */
+  padActive = false;
   private pressedQueue: { action: Action; time: number }[] = [];
   private pressedThisStep = new Set<Action>();
   private stampsThisStep: { action: Action; time: number }[] = [];
@@ -44,6 +60,7 @@ export class Input {
 
   /** Call once at the start of each simulation step. */
   beginStep(): void {
+    this.pollPad();
     this.pressedThisStep.clear();
     this.stampsThisStep = this.pressedQueue.slice();
     for (const p of this.pressedQueue) this.pressedThisStep.add(p.action);
@@ -63,7 +80,29 @@ export class Input {
   }
 
   isHeld(a: Action): boolean {
-    return this.held.has(a);
+    return this.held.has(a) || this.padHeld.has(a);
+  }
+
+  private pollPad(): void {
+    const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+    const now = new Set<Action>();
+    for (const pad of pads) {
+      if (!pad || !pad.connected) continue;
+      for (const [i, a] of PAD_BUTTONS) if (pad.buttons[i]?.pressed) now.add(a);
+      const ax = pad.axes[0] ?? 0, ay = pad.axes[1] ?? 0;
+      if (ax < -STICK_DEAD) now.add('left');
+      if (ax > STICK_DEAD) now.add('right');
+      if (ay < -STICK_DEAD) now.add('up');
+      if (ay > STICK_DEAD) now.add('down');
+    }
+    const t = performance.now();
+    for (const a of now) {
+      if (!this.padHeld.has(a)) {
+        this.pressedQueue.push({ action: a, time: t });
+        this.padActive = true;
+      }
+    }
+    this.padHeld = now;
   }
 
   wasPressed(a: Action): boolean {

@@ -83,7 +83,7 @@ export class Game {
       this.stage.scene.remove(this.level.root, this.level.spiritRoot);
       this.level.dispose();
     }
-    for (const list of this.actors.values()) for (const a of list) this.stage.scene.remove(a.view);
+    for (const list of this.actors.values()) for (const a of list) { this.stage.scene.remove(a.view); a.dispose(); }
     this.actors.clear();
     this.encounter = null;
     if (this.ending) {
@@ -128,7 +128,7 @@ export class Game {
     const buttons = [];
     if (saved) buttons.push({ label: 'Continue', onClick: () => this.begin(false) });
     buttons.push({ label: saved ? 'New journey' : 'Begin', onClick: () => this.begin(true) });
-    this.hud.showOverlay('Spirit Courier', 'A courier of lost souls follows his sister\'s ribbons toward a crossing that has closed.\nKeyboard: A/D move · Space jump · E interact · Q project spirit · Esc pause', buttons, 'title');
+    this.hud.showOverlay('Spirit Courier', 'A courier of lost souls follows his sister\'s ribbons toward a crossing that has closed.\nKeyboard: A/D move · Space jump · E interact · Q project spirit · Esc pause\nController: stick move · A jump · X interact · Y project spirit · Start pause', buttons, 'title');
   }
 
   private begin(fresh: boolean): void {
@@ -209,6 +209,17 @@ export class Game {
     if (this.input.wasPressed('pause') && this.mode !== 'title' && (this.paused || !this.hud.overlayOpen)) {
       this.setPaused(!this.paused);
       return;
+    }
+    // overlays (title, pause, defeat, credits) are driven by d-pad / stick / W-S and E or A
+    if (this.hud.overlayOpen && this.mode !== 'memory' && this.mode !== 'card') {
+      const i = this.input;
+      if (i.wasPressed('up') || i.wasPressed('left')) this.hud.moveOverlayFocus(-1);
+      else if (i.wasPressed('down') || i.wasPressed('right')) this.hud.moveOverlayFocus(1);
+      else if (i.wasPressed('interact') || i.wasPressed('confirm') || (i.padActive && i.wasPressed('jump'))) {
+        i.flush();
+        this.hud.activateOverlay();
+        return;
+      }
     }
     if (this.paused) return;
     this.time += dt;
@@ -563,7 +574,7 @@ export class Game {
     enc.update(dt, simMs, this.input, presses);
     if (enc.finished) {
       const id = enc.def.id;
-      for (const a of this.actors.get(id) ?? []) this.stage.scene.remove(a.view);
+      for (const a of this.actors.get(id) ?? []) { this.stage.scene.remove(a.view); a.dispose(); }
       this.actors.delete(id);
       this.encounter = null;
       if (this.ending && this.chapter.ending?.after === id && has(this.progress.resolved, id)) this.ending.setOpen(true);

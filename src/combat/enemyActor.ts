@@ -1,5 +1,5 @@
 import { Group } from 'three';
-import { Drawing } from '../render/drawing';
+import { Drawing, disposeGroup } from '../render/drawing';
 import { shade } from '../render/color';
 import { circlePts, glyph } from '../render/shapes';
 import { ghostify, setOpacity } from '../render/ghost';
@@ -22,6 +22,8 @@ export class EnemyActor {
   private armScale: number;
   private baseHeight: number;
   private ring: Group;
+  /** fixed ring at the impact size: where the closing ring lands */
+  private ringTarget: Group;
   private weakGlyph: Group;
   private motes: Group;
   combat: EnemyCombat;
@@ -53,11 +55,13 @@ export class EnemyActor {
     if (def.floating) this.y = 0.6;
     this.ring = buildRing();
     this.ring.visible = false;
+    this.ringTarget = buildRing();
+    this.ringTarget.visible = false;
     this.weakGlyph = buildWeakness(def);
     this.weakGlyph.visible = false;
     this.motes = buildMotes();
     this.motes.visible = false;
-    this.view.add(this.body, this.ring, this.weakGlyph, this.motes);
+    this.view.add(this.body, this.ring, this.ringTarget, this.weakGlyph, this.motes);
   }
 
   get alive(): boolean { return this.combat.hp > 0; }
@@ -82,15 +86,25 @@ export class EnemyActor {
     this.weakGlyph.visible = on && this.inspected && this.state !== 'gone';
   }
 
-  /** Telegraph ring: progress 0 → 1 reaches impact. Hidden when null. */
-  setRing(progress: number | null): void {
-    if (progress === null) { this.ring.visible = false; return; }
+  /**
+   * Telegraph ring: progress 0 → 1 reaches impact. Hidden when null.
+   * `hot` marks the defend window: the target ring flares so the moment reads
+   * even for a player who is not tracking the shrinking ring's size.
+   */
+  setRing(progress: number | null, hot = false): void {
+    if (progress === null) { this.ring.visible = false; this.ringTarget.visible = false; return; }
     this.ring.visible = true;
+    this.ringTarget.visible = true;
     const p = Math.min(1, Math.max(0, progress));
-    const s = 2.4 - 1.9 * p;
+    const s = 3.2 - 2.1 * p; // lands at 1.1: the target ring's size
     this.ring.scale.setScalar(s);
     setOpacity(this.ring, 0.35 + 0.65 * p);
+    this.ringTarget.scale.setScalar(hot ? 1.22 : 1.1);
+    setOpacity(this.ringTarget, hot ? 1 : 0.3);
   }
+
+  /** Free GPU geometry and materials; call after removing the view from the scene. */
+  dispose(): void { disposeGroup(this.view); }
 
   hitFlash(): void { this.flash = 1; }
 
@@ -98,6 +112,7 @@ export class EnemyActor {
     this.state = 'purifying';
     this.purifyT = 0;
     this.ring.visible = false;
+    this.ringTarget.visible = false;
     this.weakGlyph.visible = false;
     this.motes.visible = true;
     ghostify(this.figure, 1, 5);
@@ -153,6 +168,7 @@ export class EnemyActor {
       this.limb.rotation.z = this.pose.arm * this.armScale + idle;
     }
     this.ring.position.set(0, this.height * 0.55, 0.5);
+    this.ringTarget.position.copy(this.ring.position);
     this.weakGlyph.position.set(0, this.height + 0.7, 0.5);
     this.weakGlyph.rotation.z = time * 0.6;
   }
@@ -336,11 +352,18 @@ function buildWisp(): { group: Group; limb: Group } {
   return { group: g, limb };
 }
 
+/** Gold ring on a dark ink backing so it reads over pale skies and olive bodies alike. */
 function buildRing(): Group {
-  const d = new Drawing();
-  d.line(circlePts(0, 0, 0.5, 0, 28), 0.05, true);
-  const g = d.toMeshes({ ink: SOUL_GOLD });
-  ghostify(g, 1, 30);
+  const back = new Drawing();
+  back.line(circlePts(0, 0, 0.5, 0, 32), 0.075, true);
+  const under = back.toMeshes({ ink: '#1E1A22' });
+  ghostify(under, 0.85, 29);
+  const front = new Drawing();
+  front.line(circlePts(0, 0, 0.5, 0.005, 32), 0.04, true);
+  const over = front.toMeshes({ ink: SOUL_GOLD });
+  ghostify(over, 1, 30);
+  const g = new Group();
+  g.add(under, over);
   return g;
 }
 

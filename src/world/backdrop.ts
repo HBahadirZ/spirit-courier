@@ -366,7 +366,8 @@ export class Backdrop {
   }
 
   dispose(): void {
-    for (const g of this.live.values()) disposeGroup(g);
+    // live chunks are children of the root too; one traverse frees sky, ground, shimmer, foreground and chunks
+    disposeGroup(this.root);
     this.live.clear();
   }
 }
