@@ -83,6 +83,15 @@ export class Input {
     return this.held.has(a) || this.padHeld.has(a);
   }
 
+  /** Controller rumble on the pads in use; silently does nothing where unsupported or no pad has been used. */
+  rumble(weak: number, strong: number, ms: number): void {
+    if (!this.padActive || typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    for (const pad of navigator.getGamepads()) {
+      const act = (pad as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, p: object) => Promise<unknown> } }) | null)?.vibrationActuator;
+      act?.playEffect?.('dual-rumble', { duration: ms, weakMagnitude: weak, strongMagnitude: strong })?.catch(() => undefined);
+    }
+  }
+
   private pollPad(): void {
     const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
     const now = new Set<Action>();

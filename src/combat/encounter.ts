@@ -99,6 +99,7 @@ export class Encounter {
   private tipShown = false;
   private transitionIdx = -1;
   private pad = false;
+  private input: Input | null = null;
   private promptShown = '';
 
   /** Defend prompt under the fight while a ring is closing (every enemy attack). */
@@ -178,6 +179,7 @@ export class Encounter {
     }
     courier.animSpeed = 1;
     this.pad = input.padActive;
+    this.input = input;
     this.now = simMs - this.frozenTotal;
     if (this.heldPresses.length) {
       presses = [...this.heldPresses, ...presses];
@@ -592,6 +594,7 @@ export class Encounter {
         this.popOnCourier(r.energyGain ? 'PARRY  +1 ◆' : 'PARRY', 'parry');
         courier.play('parry', 260);
         sfx.play('parry', { vary: 1 });
+        this.input?.rumble(0.6, 0.15, 90);
         fx.burst(cx + 0.3, cy, GOLD, 10, 6, 0.5, 0.16);
         fx.spark(cx + 0.35, cy, GOLD);
         fx.pulse(cx + 0.3, cy, GOLD, 1.4, 0.35);
@@ -612,6 +615,7 @@ export class Encounter {
         this.popOnCourier(`-${r.hpLoss}${this.player.guarding ? ' (guarded)' : ''}`, 'hurt');
         if (!this.player.guarding) courier.play('hit', 380);
         sfx.play('hurt', { vol: this.player.guarding ? 0.6 : 1, rate: this.player.guarding ? 1.2 : 1, vary: 1 });
+        this.input?.rumble(0.3, this.player.guarding ? 0.25 : 0.7, this.player.guarding ? 110 : 200);
         fx.burst(cx, cy, this.player.guarding ? INK : BLOOD, this.player.guarding ? 6 : 10, 4.5, -1, 0.18);
         if (this.player.guarding) fx.guardArc(cx + 0.15, cy - 0.35, 1, '#E8DCC4');
         this.hitstop(STOP.hurt);
@@ -690,6 +694,7 @@ export class Encounter {
     this.popAt(e.x, e.centreY + 1, 'Staggered!', 'parry');
     this.host.effects.stagger(e.x, e.y + e.height + 0.35, GOLD);
     sfx.play('stagger');
+    this.input?.rumble(0.5, 0.5, 160);
   }
 
   private victory(): void {
