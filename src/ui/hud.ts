@@ -102,6 +102,7 @@ export class Hud {
     }
     Array.from(this.pips.children).forEach((c, i) => c.classList.toggle('on', i < energy));
     this.postureFill.style.width = `${(100 * posture) / maxPosture}%`;
+    this.postureFill.parentElement!.classList.toggle('near', posture / maxPosture >= 0.75);
   }
 
   setCombat(on: boolean): void {
@@ -180,6 +181,7 @@ export class Hud {
       el('div', 'fill', hb).style.width = `${(100 * e.hp) / e.maxHp}%`;
       const pb = el('div', 'bar posture', row);
       el('div', 'fill', pb).style.width = `${(100 * e.posture) / e.maxPosture}%`;
+      if (!e.staggered && e.posture / e.maxPosture >= 0.75) pb.classList.add('near');
     }
   }
 
