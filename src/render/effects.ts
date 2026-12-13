@@ -108,6 +108,25 @@ export class Effects {
     }
   }
 
+  /** Ground dust: a low fan sliding out both ways from a point, barely rising. */
+  dust(x: number, y: number, color: string, strength = 1): void {
+    const n = Math.round(4 + strength * 6);
+    for (let i = 0; i < n; i++) {
+      const p = this.take('diamond');
+      if (!p) return;
+      const side = i % 2 ? 1 : -1;
+      p.vx = side * (1.2 + Math.random() * 2.2) * (0.7 + strength * 0.6);
+      p.vy = 0.4 + Math.random() * 1.1;
+      p.life = p.max = 0.3 + Math.random() * 0.25;
+      p.spin = side * (2 + Math.random() * 4);
+      p.grow = -0.6;
+      p.mat.color.set(color);
+      p.mesh.position.set(x + side * 0.15, y + 0.05, 0.9);
+      p.mesh.scale.setScalar((0.16 + strength * 0.12) * (0.6 + Math.random() * 0.8));
+      p.mesh.rotation.z = Math.random() * Math.PI;
+    }
+  }
+
   slash(x: number, y: number, facing: number, color: string, scale = 1.3, tilt = -0.3): void {
     const p = this.take('crescent');
     if (!p) return;

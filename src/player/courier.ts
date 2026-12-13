@@ -38,6 +38,8 @@ export class Courier {
   kneeling = false;
   /** Seconds left of the landing squash. */
   private landT = 0;
+  /** Set for one step after a hard landing (0..1 strength); the game turns it into dust. */
+  landedHard = 0;
   /** Combat stance: staff held ready instead of planted. */
   combatStance = false;
   private pushing: string | null = null;
@@ -191,6 +193,7 @@ export class Courier {
     this.grounded = r.ground !== null;
     if (!wasGrounded && this.grounded && fallSpeed > 6) {
       sfx.play('land', { vol: Math.min(1, 0.4 + (fallSpeed - 6) / 10), vary: 1.5 });
+      this.landedHard = Math.min(1, (fallSpeed - 6) / 8);
     }
     if (!wasGrounded && this.grounded && fallSpeed > 3) this.landT = Math.min(0.2, 0.08 + fallSpeed * 0.01);
     this.landT = Math.max(0, this.landT - dt);

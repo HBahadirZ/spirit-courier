@@ -25,6 +25,7 @@ type Mode = 'title' | 'explore' | 'spirit' | 'combat' | 'memory' | 'card' | 'cha
 const SETTINGS_KEY = 'spirit-courier.settings';
 interface Settings { wideTiming: boolean; reducedMotion: boolean; volume: number; muted: boolean; music: number; effects: number }
 const THEME_AMBIENCE: Record<ThemeId, AmbienceName> = { ribbonbank: 'amb_river', grove: 'amb_grove', crossing: 'amb_heights' };
+const PATH_DUST: Record<ThemeId, string> = { ribbonbank: '#EFE4C8', grove: '#D6E0D2', crossing: '#F4EFF6' };
 const THEME_MUSIC: Record<ThemeId, MusicName> = { ribbonbank: 'explore_ribbonbank', grove: 'explore_grove', crossing: 'explore_crossing' };
 
 const INSPECT_RANGE = 3;
@@ -270,6 +271,12 @@ export class Game {
       return;
     }
     c.update(dt, this.input, this.level);
+    if (c.landedHard > 0) {
+      // a hard landing kicks up a low fan of dust either side of the feet
+      const k = c.landedHard, dust = PATH_DUST[this.chapter.theme];
+      this.effects.dust(c.x, c.y, dust, k);
+      c.landedHard = 0;
+    }
     this.level.update(dt, c.box);
     this.patrol(dt);
     this.puzzles.update(dt, c.x, true);
