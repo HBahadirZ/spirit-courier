@@ -254,10 +254,14 @@ export class Level {
   private buildTerrain(): Group {
     const d = new Drawing();
     for (const t of this.def.terrain) {
-      const tall = t.maxY > 4;
-      slab(d, t.minX, t.maxX, t.minY, t.maxY, tall ? shade(this.pal.stone, 0.9) : this.pal.stone, INK);
-      this.stoneSeams(d, t.minX, t.maxX, t.minY, t.maxY);
-      if (!tall) this.mossCap(d, t.minX, t.maxX, t.maxY);
+      // chapter-end walls collide to their full height but are drawn as a low end wall,
+      // above the jump apex, so they never fill the frame (title, ending, chapter starts)
+      const boundary = t.maxY >= 12;
+      const top = boundary ? 2.8 : t.maxY;
+      const tall = !boundary && t.maxY > 4;
+      slab(d, t.minX, t.maxX, t.minY, top, tall ? shade(this.pal.stone, 0.9) : this.pal.stone, INK);
+      this.stoneSeams(d, t.minX, t.maxX, t.minY, top);
+      if (!tall) this.mossCap(d, t.minX, t.maxX, top);
     }
     // ledge markers: a red ribbon tied at each grabbable corner
     for (const l of this.def.ledges) {

@@ -1,6 +1,6 @@
 import { Group } from 'three';
 import { Drawing, disposeGroup } from '../render/drawing';
-import { circlePts } from '../render/shapes';
+import { arcBand, circlePts, knot } from '../render/shapes';
 import { ghostify, setOpacity } from '../render/ghost';
 import { CourierRig, NEUTRAL } from '../player/rig';
 import type { Courier } from '../player/courier';
@@ -49,15 +49,26 @@ export class Ending {
   constructor(private def: NonNullable<ChapterDef['ending']>, ink: string) {
     const gx = def.gateX;
     const d = new Drawing();
-    // the crossing: two great posts and a double lintel
-    for (const px of [gx - 3.2, gx + 3.2]) {
-      d.shape([[px - 0.5, -1.4, -0.6], [px + 0.5, -1.4, -0.6], [px + 0.4, 9, -0.6], [px - 0.4, 9, -0.6]], '#8E5A48', 0.07);
+    // the crossing (art bible D2): a great ring split at the crown and the foot, the knot
+    // holding the top gap, ribbons hanging from both halves, and stone feet on the deck
+    const cy = 5.4, r = 4.8, w = 0.78, g = 0.11, z = -0.6;
+    const ring = '#9A4A3C', inner = '#C46A52';
+    for (const side of [-1, 1]) {
+      const fx = gx + side * r * 0.74;
+      d.shape([[fx - 0.75, -1.4, z - 0.02], [fx + 0.75, -1.4, z - 0.02], [fx + 0.5, cy - r * 0.62, z - 0.02], [fx - 0.5, cy - r * 0.62, z - 0.02]], '#7E6F78', 0.07);
     }
-    d.shape([[gx - 5, 9, -0.55], [gx + 5, 9, -0.55], [gx + 5.6, 10.2, -0.55], [gx - 5.6, 10.2, -0.55]], '#6E4438', 0.07);
-    d.shape([[gx - 3.6, 7.6, -0.55], [gx + 3.6, 7.6, -0.55], [gx + 3.6, 8.1, -0.55], [gx - 3.6, 8.1, -0.55]], '#7C4E44', 0.06);
-    for (let i = 0; i < 7; i++) {
-      const x = gx - 2.4 + i * 0.8;
-      d.face([[x, 7.6, -0.5], [x + 0.25, 6.8 - (i % 3) * 0.35, -0.5], [x + 0.1, 6.6 - (i % 3) * 0.35, -0.5]], i % 2 ? GOLD : '#C9503C');
+    arcBand(d, gx, cy, z, r, w, Math.PI / 2 + g, Math.PI * 1.5 - g, ring, 0.07, 22);
+    arcBand(d, gx, cy, z, r, w, -Math.PI / 2 + g, Math.PI / 2 - g, ring, 0.07, 22);
+    arcBand(d, gx, cy, z + 0.01, r - w * 0.38, w * 0.22, Math.PI / 2 + g * 1.8, Math.PI * 1.5 - g * 1.8, inner, 0, 20);
+    arcBand(d, gx, cy, z + 0.01, r - w * 0.38, w * 0.22, -Math.PI / 2 + g * 1.8, Math.PI / 2 - g * 1.8, inner, 0, 20);
+    knot(d, gx, cy + r - w * 0.45, z + 0.02, 0.7, GOLD, 0.05);
+    for (let i = 0; i < 8; i++) {
+      // ribbons hang from the upper shoulders of each half
+      const side = i % 2 ? 1 : -1;
+      const a = Math.PI / 2 - side * (0.35 + (i >> 1) * 0.16);
+      const x = gx + Math.cos(a) * (r - w), y = cy + Math.sin(a) * (r - w);
+      const len = 1.1 + ((i * 5) % 3) * 0.45;
+      d.face([[x - 0.09, y, z + 0.03], [x + 0.09, y, z + 0.03], [x + 0.14, y - len, z + 0.03], [x - 0.02, y - len - 0.15, z + 0.03]], i % 3 === 0 ? GOLD : '#C9503C');
     }
     this.root.add(d.toMeshes({ ink }));
     const glow = new Drawing();
