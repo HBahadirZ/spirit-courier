@@ -190,7 +190,7 @@ export class Game {
       ...(sfx.hasMusic ? [{ label: `Music: ${Math.round(s.music * 100)}%`, onClick: () => this.cycleLevel('music') }] : []),
       { label: `Effects: ${Math.round(s.effects * 100)}%`, onClick: () => this.cycleLevel('effects') },
       { label: 'Restart from sanctuary', onClick: () => { this.paused = false; this.hud.hideOverlay(); this.returnToSanctuary(); } },
-    ]);
+    ], 'pause');
   }
 
   /** Volume steps 100 → 80 → 60 → 40 → 20 → muted → 100. */
