@@ -149,6 +149,7 @@ export class Game {
       this.loadChapter(loadProgress() ?? this.freshProgress());
       // a continued game should not replay the opening lines
       for (const s of this.chapter.story) if (s.atX < this.progress.spawnX) this.storySeen.add(s.id);
+      this.hud.chapterCard(this.chapter.number, this.chapter.name);
     }
     this.hud.hideOverlay();
     this.input.flush();
