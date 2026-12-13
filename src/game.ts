@@ -384,10 +384,11 @@ export class Game {
       'Mara crossed at dawn. The ribbons stay tied along the river for whoever walks it next.',
       `Memories gathered: ${found} of ${total}.`,
       'Made in five days for OpenGame Jam #1.',
+      'Built with Three.js · sound effects made with ElevenLabs.',
       'Thank you for playing.',
     ].join('\n'), [
       { label: 'Play again', onClick: () => this.begin(true) },
-    ], 'title credits');
+    ], 'title credits', TITLE_MARK);
   }
 
   private patrol(dt: number): void {

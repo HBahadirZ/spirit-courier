@@ -130,6 +130,7 @@ body::after {
 .overlay.title:not(.credits) p ~ p { font-size: 12.5px; opacity: 0.62; margin: 6px 0; line-height: 1.45; }
 .overlay.title:not(.credits) .buttons { justify-content: flex-start; }
 .overlay .title-mark { display: block; width: 76px; height: auto; margin: 0 0 4px -4px; }
+.overlay.credits .title-mark { margin: 0 auto 6px; }
 .overlay.memory .card { background: rgba(52, 84, 96, 0.92); }
 .overlay .vignette { display: block; width: min(100%, 420px); height: auto; margin: -4px auto 8px; animation: vignette-in 1.2s ease-out both; }
 @keyframes vignette-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
