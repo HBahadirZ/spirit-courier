@@ -242,9 +242,9 @@ export class Backdrop {
         if (rng() < 0.55) {
           const x = x0 + rng() * layer.chunk;
           const r = rng();
-          if (r < 0.45) reeds(d, x, z, shade(this.pal.foliage, 0.7), BASE_INK * 1.2, rng, -2.2, 1.6);
-          else if (r < 0.8) pampas(d, x, z, shade(this.pal.foliage, 0.7), shade('#E6E0D2', 0.95), BASE_INK * 1.2, rng, -2.2, 1.5);
-          else ribbonPost(d, x, z, 1.3, BASE_INK * 1.2, rng, -2.2);
+          // reeds and pampas only: a ribbon post this low read as a flag stuck to the wall face
+          if (r < 0.5) reeds(d, x, z, shade(this.pal.foliage, 0.7), BASE_INK * 1.2, rng, -2.2, 1.6);
+          else pampas(d, x, z, shade(this.pal.foliage, 0.7), shade('#E6E0D2', 0.95), BASE_INK * 1.2, rng, -2.2, 1.5);
         }
         break;
       }
