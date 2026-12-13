@@ -2,9 +2,9 @@ import { Group } from 'three';
 import { Drawing, disposeGroup } from '../render/drawing';
 import { shade } from '../render/color';
 import { slab, glyph, circlePts } from '../render/shapes';
-import { ghostify } from '../render/ghost';
+import { ghostify, setOpacity } from '../render/ghost';
 import { overlaps, type AABB, type Solid } from './collision';
-import type { ChapterDef } from '../content/types';
+import type { BlockDef, BridgeDef, ChapterDef, Cond, Condition, GateDef, PlateDef, SwitchDef } from '../content/types';
 import type { Palette } from '../content/palettes';
 import { add, has, type Progress } from '../core/save';
 
@@ -13,10 +13,25 @@ export const SPIRIT_COLOR = '#9FE3EA';
 export const SPIRIT_INK = '#4FA9C4';
 export const SOUL_GOLD = '#F1C76A';
 
+/** Evaluate a content condition against persistent progress and live plate state. */
+export function holds(c: Condition, progress: Progress, plateDown: (id: string) => boolean): boolean {
+  const one = (x: Cond) =>
+    (x.flags ?? []).every((f) => has(progress.flags, f)) &&
+    (x.resolved ?? []).every((r) => has(progress.resolved, r)) &&
+    (x.plate === undefined || plateDown(x.plate));
+  return Array.isArray(c) ? c.some(one) : one(c);
+}
+
+interface BlockRt { def: BlockDef; solid: Solid; view: Group }
+interface GateRt { def: GateDef; solid: Solid; open: number; view: Group }
+interface BridgeRt { def: BridgeDef; solid: Solid; view: Group; ghost: Group }
+interface SwitchRt { def: SwitchDef; view: Group }
+
 /**
- * Runtime chapter: static terrain, the puzzle objects (block, plate, gate,
- * bridge, anchor), memory glyphs and sanctuaries. Puzzle objects have explicit
- * ids and state; persistent results live in Progress.flags.
+ * Runtime chapter built from data-driven puzzle components (GD-10): blocks,
+ * pressure plates, gates (including spirit-permeable shrine walls), ribbon
+ * bridges, spirit switches, memory glyphs and sanctuaries. Every object has an
+ * explicit id; persistent results live in Progress.flags.
  */
 export class Level {
   readonly root = new Group();
@@ -24,38 +39,49 @@ export class Level {
   readonly spiritRoot = new Group();
 
   private terrain: Solid[];
-  readonly block: Solid & { id: string };
-  private gateSolid: Solid;
-  private gateOpen = 0;
-  private bridgeSolid: Solid;
-
-  private blockView: Group;
-  private gateView: Group;
-  private plateView: Group;
-  private bridgeView: Group;
-  private bridgeGhost: Group;
-  private anchorView: Group;
+  private blocks = new Map<string, BlockRt>();
+  private plateViews = new Map<string, Group>();
+  private gates: GateRt[] = [];
+  private bridges: BridgeRt[] = [];
+  private switches: SwitchRt[] = [];
   private memoryViews = new Map<string, Group>();
   private sanctuaryViews = new Map<string, Group>();
   private time = 0;
 
   constructor(readonly def: ChapterDef, private pal: Palette, private progress: Progress) {
     this.terrain = def.terrain.map((t) => ({ ...t }));
-    const b = def.block;
-    this.block = { id: 'block', minX: b.x - b.size / 2, maxX: b.x + b.size / 2, minY: 0, maxY: b.size };
-    const g = def.gate;
-    this.gateSolid = { id: 'gate', minX: g.x - g.width / 2, maxX: g.x + g.width / 2, minY: 0, maxY: g.height };
-    this.bridgeSolid = { id: 'bridge', minX: def.bridge.minX, maxX: def.bridge.maxX, minY: -0.35, maxY: 0 };
-
     this.root.add(this.buildTerrain());
-    this.blockView = this.buildBlock();
-    this.plateView = this.buildPlate();
-    this.gateView = this.buildGate();
-    this.bridgeView = this.buildBridge(false);
-    this.bridgeGhost = this.buildBridge(true);
-    this.anchorView = this.buildAnchor();
-    this.root.add(this.blockView, this.plateView, this.gateView, this.bridgeView);
-    this.spiritRoot.add(this.bridgeGhost, this.anchorView);
+    for (const b of def.blocks) {
+      const solid: Solid = { id: `block:${b.id}`, minX: b.x - b.size / 2, maxX: b.x + b.size / 2, minY: 0, maxY: b.size };
+      const view = this.buildBlock(b);
+      this.root.add(view);
+      this.blocks.set(b.id, { def: b, solid, view });
+    }
+    for (const p of def.plates) {
+      const v = this.buildPlate(p);
+      this.plateViews.set(p.id, v);
+      this.root.add(v);
+    }
+    for (const g of def.gates) {
+      const solid: Solid = { id: `gate:${g.id}`, minX: g.x - g.width / 2, maxX: g.x + g.width / 2, minY: 0, maxY: g.height, spiritPass: g.spiritPass };
+      const view = this.buildGate(g);
+      this.root.add(view);
+      this.gates.push({ def: g, solid, open: has(progress.flags, g.flag) ? 1 : 0, view });
+    }
+    for (const br of def.bridges) {
+      const by = br.y ?? 0;
+      const solid: Solid = { id: `bridge:${br.id}`, minX: br.minX, maxX: br.maxX, minY: by - 0.35, maxY: by };
+      const view = this.buildBridge(br, false);
+      const ghost = this.buildBridge(br, true);
+      this.root.add(view);
+      this.spiritRoot.add(ghost);
+      this.bridges.push({ def: br, solid, view, ghost });
+    }
+    for (const sw of def.switches) {
+      const view = this.buildSwitch(sw);
+      this.spiritRoot.add(view);
+      this.switches.push({ def: sw, view });
+    }
     for (const m of def.memories) {
       const v = this.buildMemory(m.x, m.y);
       this.memoryViews.set(m.id, v);
@@ -68,54 +94,91 @@ export class Level {
     }
     this.root.add(this.buildExit());
     this.spiritRoot.visible = false;
-    if (this.gateSolved) this.gateOpen = 1;
     this.syncViews();
   }
 
-  /** Centre x of the pushable block. */
-  get blockX(): number { return (this.block.minX + this.block.maxX) / 2; }
+  // ------------------------------------------------------------- queries
 
-  get gateSolved(): boolean { return has(this.progress.flags, `${this.def.id}.gate`); }
-  get bridgeActive(): boolean { return has(this.progress.flags, this.def.bridge.flag); }
+  flag(f: string): boolean { return has(this.progress.flags, f); }
 
-  /** Solids for the physical body (ignoring the block when the block itself is moving). */
+  holds(c: Condition): boolean { return holds(c, this.progress, (id) => this.plateDown(id)); }
+
+  plateDown(id: string): boolean {
+    const p = this.def.plates.find((x) => x.id === id);
+    const b = p && this.blocks.get(p.block);
+    if (!p || !b) return false;
+    return Math.abs(blockX(b) - p.x) <= p.width / 2;
+  }
+
+  blockX(id: string): number {
+    const b = this.blocks.get(id);
+    return b ? blockX(b) : 0;
+  }
+
+  /** Gates whose opening depends on this plate. */
+  gatesForPlate(plateId: string): GateDef[] {
+    return this.def.gates.filter((g) => condMentions(g.opens, (c) => c.plate === plateId));
+  }
+
+  /** Gates and bridges that respond to this flag. */
+  targetsForFlag(flag: string): { x: number; y: number }[] {
+    const out: { x: number; y: number }[] = [];
+    for (const g of this.def.gates) if (condMentions(g.opens, (c) => !!c.flags?.includes(flag))) out.push({ x: g.x, y: g.height / 2 });
+    for (const b of this.def.bridges) if (b.flag === flag) out.push({ x: (b.minX + b.maxX) / 2, y: b.y ?? 0 });
+    return out;
+  }
+
+  isBridgeActive(b: BridgeDef): boolean { return this.flag(b.flag); }
+
+  /** Solids for the physical body. */
   solids(): Solid[] {
-    const list: Solid[] = [...this.terrain, this.block, this.gateSolid];
-    if (this.bridgeActive) list.push(this.bridgeSolid);
+    const list: Solid[] = [...this.terrain];
+    for (const b of this.blocks.values()) list.push(b.solid);
+    for (const g of this.gates) list.push(g.solid);
+    for (const br of this.bridges) if (this.isBridgeActive(br.def)) list.push(br.solid);
     return list;
   }
 
-  /** The spirit ignores spirit-passable barriers and the block, but not terrain. */
+  /** The spirit ignores spirit-passable walls, but not terrain. */
   spiritSolids(): Solid[] {
     return this.solids().filter((s) => !s.spiritPass);
   }
 
-  blockOnPlate(): boolean {
-    const cx = (this.block.minX + this.block.maxX) / 2;
-    return Math.abs(cx - this.def.plate.x) <= this.def.plate.width / 2;
+  /** The block directly beside a body standing at (x, y), if any. */
+  blockBeside(x: number, y: number, halfW: number): string | null {
+    for (const [id, b] of this.blocks) {
+      if (Math.abs(y - b.solid.minY) > 0.05) continue;
+      const gapRight = b.solid.minX - (x + halfW);
+      const gapLeft = (x - halfW) - b.solid.maxX;
+      if ((gapRight >= -0.02 && gapRight < 0.12) || (gapLeft >= -0.02 && gapLeft < 0.12)) return id;
+    }
+    return null;
   }
 
-  /** Try to move the block horizontally; returns the distance actually moved. */
-  moveBlock(dx: number): number {
-    const [lo, hi] = this.def.block.track;
-    const half = this.def.block.size / 2;
-    const cx = (this.block.minX + this.block.maxX) / 2;
-    let nx = Math.max(lo, Math.min(hi, cx + dx));
-    // never push into another solid
-    const moved: AABB = { minX: nx - half, maxX: nx + half, minY: this.block.minY + 0.01, maxY: this.block.maxY };
+  /** Try to move a block horizontally along its track; returns the distance actually moved. */
+  moveBlock(id: string, dx: number): number {
+    const b = this.blocks.get(id);
+    if (!b) return 0;
+    const [lo, hi] = b.def.track;
+    const half = b.def.size / 2;
+    const cx = blockX(b);
+    const nx = Math.max(lo, Math.min(hi, cx + dx));
+    const moved: AABB = { minX: nx - half, maxX: nx + half, minY: b.solid.minY + 0.01, maxY: b.solid.maxY };
     for (const s of this.solids()) {
-      if (s === this.block) continue;
+      if (s === b.solid) continue;
       if (overlaps(moved, s)) return 0;
     }
-    this.block.minX = nx - half;
-    this.block.maxX = nx + half;
+    b.solid.minX = nx - half;
+    b.solid.maxX = nx + half;
     return nx - cx;
   }
 
-  resetBlock(): void {
-    const b = this.def.block;
-    this.block.minX = b.x - b.size / 2;
-    this.block.maxX = b.x + b.size / 2;
+  /** Return every block to its start (restart checkpoint keeps puzzles solvable). */
+  resetBlocks(): void {
+    for (const b of this.blocks.values()) {
+      b.solid.minX = b.def.x - b.def.size / 2;
+      b.solid.maxX = b.def.x + b.def.size / 2;
+    }
   }
 
   activateFlag(flag: string): void {
@@ -124,37 +187,46 @@ export class Level {
 
   setSpiritView(on: boolean): void {
     this.spiritRoot.visible = on;
-    this.bridgeGhost.visible = !this.bridgeActive;
+    for (const g of this.gates) if (g.def.spiritPass) setOpacity(g.view, on ? 0.45 : 1);
+    this.syncViews();
   }
 
-  /** Per-step logic: gate follows the plate; it never closes onto the body. */
+  /** Per-step logic: gates follow their conditions and never close onto the body. */
   update(dt: number, body: AABB): void {
     this.time += dt;
-    if (!this.gateSolved && body.minX > this.gateSolid.maxX + 0.6) {
-      add(this.progress.flags, `${this.def.id}.gate`); // passed through: keep open so no backtrack trap
+    for (const g of this.gates) {
+      const d = g.def;
+      if (!this.flag(d.flag) && g.open > 0.95 && body.minX > g.solid.maxX + 0.6) {
+        add(this.progress.flags, d.flag); // passed through: stays open, no backtrack trap
+      }
+      const wantOpen = this.flag(d.flag) || this.holds(d.opens);
+      if (wantOpen) {
+        g.open = Math.min(1, g.open + dt * 1.4);
+      } else {
+        const next = Math.max(0, g.open - dt * 1.8);
+        const trial: AABB = { ...g.solid, minY: next * d.height, maxY: next * d.height + d.height };
+        if (!overlaps(trial, body)) g.open = next;
+      }
+      g.solid.minY = g.open * d.height;
+      g.solid.maxY = g.solid.minY + d.height;
     }
-    const wantOpen = this.gateSolved || this.blockOnPlate();
-    const h = this.def.gate.height;
-    if (wantOpen) {
-      this.gateOpen = Math.min(1, this.gateOpen + dt * 1.4);
-    } else {
-      const next = Math.max(0, this.gateOpen - dt * 1.8);
-      const trial: AABB = { ...this.gateSolid, minY: next * h, maxY: next * h + h };
-      if (!overlaps(trial, body)) this.gateOpen = next;
-    }
-    this.gateSolid.minY = this.gateOpen * h;
-    this.gateSolid.maxY = this.gateSolid.minY + h;
     this.syncViews();
   }
 
   private syncViews(): void {
-    const cx = (this.block.minX + this.block.maxX) / 2;
-    this.blockView.position.x = cx - this.def.block.x;
-    this.gateView.position.y = this.gateSolid.minY;
-    this.plateView.position.y = this.blockOnPlate() ? -0.06 : 0;
-    this.bridgeView.visible = this.bridgeActive;
-    this.bridgeGhost.visible = !this.bridgeActive;
-    this.anchorView.scale.setScalar(this.bridgeActive ? 0.8 : 1 + Math.sin(this.time * 3) * 0.06);
+    for (const b of this.blocks.values()) b.view.position.x = blockX(b) - b.def.x;
+    for (const g of this.gates) g.view.position.y = g.solid.minY;
+    for (const [id, v] of this.plateViews) v.position.y = this.plateDown(id) ? -0.06 : 0;
+    for (const br of this.bridges) {
+      const on = this.isBridgeActive(br.def);
+      br.view.visible = on;
+      br.ghost.visible = !on;
+    }
+    for (const sw of this.switches) {
+      const on = this.flag(sw.def.flag);
+      sw.view.scale.setScalar(on ? 0.8 : 1 + Math.sin(this.time * 3) * 0.06);
+      sw.view.rotation.z = on ? 0 : Math.sin(this.time * 0.8) * 0.1;
+    }
     for (const m of this.def.memories) {
       const v = this.memoryViews.get(m.id)!;
       v.rotation.z = this.time * 0.4;
@@ -194,66 +266,70 @@ export class Level {
     return d.toMeshes({ ink: this.pal.ink });
   }
 
-  private buildBlock(): Group {
+  private buildBlock(b: BlockDef): Group {
     const d = new Drawing();
-    const b = this.def.block;
     slab(d, b.x - b.size / 2, b.x + b.size / 2, 0, b.size, '#8E7A5E', INK, 0.5, -0.5);
     // carved handle lines read as "movable"
-    d.line([[b.x - 0.3, 0.3, 0.52], [b.x + 0.3, 0.3, 0.52]], INK * 0.7);
-    d.line([[b.x - 0.3, 0.7, 0.52], [b.x + 0.3, 0.7, 0.52]], INK * 0.7);
+    for (let y = 0.3; y < b.size; y += 0.4) d.line([[b.x - 0.3, y, 0.52], [b.x + 0.3, y, 0.52]], INK * 0.7);
     return d.toMeshes({ ink: this.pal.ink });
   }
 
-  private buildPlate(): Group {
+  private buildPlate(p: PlateDef): Group {
     const d = new Drawing();
-    const p = this.def.plate;
     slab(d, p.x - p.width / 2, p.x + p.width / 2, -0.02, 0.08, '#B89A5C', INK * 0.8, 0.55, -0.9);
     glyph(d, p.x, 0.04, 0.35, 0.57, INK * 0.4);
     return d.toMeshes({ ink: this.pal.ink });
   }
 
-  private buildGate(): Group {
+  private buildGate(g: GateDef): Group {
     const d = new Drawing();
-    const g = this.def.gate;
     // gate drawn from y=0 and moved up by its open amount
-    slab(d, g.x - g.width / 2, g.x + g.width / 2, 0, g.height, '#6E5A4A', INK, 0.5, -0.8);
-    for (let y = 0.6; y < g.height; y += 0.8) {
-      d.line([[g.x - g.width / 2, y, 0.52], [g.x + g.width / 2, y, 0.52]], INK * 0.5);
+    const fill = g.spiritPass ? '#7E8C8C' : '#6E5A4A';
+    slab(d, g.x - g.width / 2, g.x + g.width / 2, 0, g.height, fill, INK, 0.5, -0.8);
+    if (g.spiritPass) {
+      // sealed shrine wall: spirit glyphs mark it permeable to the projected soul
+      for (let y = 0.8; y < g.height; y += 1.2) glyph(d, g.x, y, 0.22, 0.53, INK * 0.4);
+    } else {
+      for (let y = 0.6; y < g.height; y += 0.8) d.line([[g.x - g.width / 2, y, 0.52], [g.x + g.width / 2, y, 0.52]], INK * 0.5);
     }
     const grp = d.toMeshes({ ink: this.pal.ink });
-    // fixed posts either side
     const p = new Drawing();
     slab(p, g.x - g.width / 2 - 0.35, g.x - g.width / 2, 0, g.height + 0.6, this.pal.stone, INK, 0.7, -1);
     slab(p, g.x + g.width / 2, g.x + g.width / 2 + 0.35, 0, g.height + 0.6, this.pal.stone, INK, 0.7, -1);
     slab(p, g.x - g.width / 2 - 0.6, g.x + g.width / 2 + 0.6, g.height + 0.6, g.height + 0.95, shade(this.pal.stone, 0.7), INK, 0.75, -1.1);
-    const posts = p.toMeshes({ ink: this.pal.ink });
-    this.root.add(posts);
+    this.root.add(p.toMeshes({ ink: this.pal.ink }));
     return grp;
   }
 
-  private buildBridge(ghost: boolean): Group {
+  private buildBridge(br: BridgeDef, ghost: boolean): Group {
     const d = new Drawing();
-    const br = this.def.bridge;
     const color = ghost ? SPIRIT_COLOR : '#C9B48A';
-    slab(d, br.minX, br.maxX, -0.35, 0, color, INK * 0.8, 0.5, -1.2);
-    for (let x = br.minX + 0.5; x < br.maxX; x += 0.8) {
-      d.line([[x, -0.35, 0.52], [x, 0, 0.52]], INK * 0.4);
-    }
-    // ribbon rails
-    d.line([[br.minX, 1.1, 0.5], [(br.minX + br.maxX) / 2, 0.8, 0.5], [br.maxX, 1.1, 0.5]], INK * 0.5);
+    const y = br.y ?? 0;
+    slab(d, br.minX, br.maxX, y - 0.35, y, color, INK * 0.8, 0.5, -1.2);
+    for (let x = br.minX + 0.5; x < br.maxX; x += 0.8) d.line([[x, y - 0.35, 0.52], [x, y, 0.52]], INK * 0.4);
+    d.line([[br.minX, y + 1.1, 0.5], [(br.minX + br.maxX) / 2, y + 0.8, 0.5], [br.maxX, y + 1.1, 0.5]], INK * 0.5);
     const g = d.toMeshes({ ink: ghost ? SPIRIT_INK : this.pal.ink });
     if (ghost) ghostify(g, 0.45);
     return g;
   }
 
-  private buildAnchor(): Group {
+  private buildSwitch(sw: SwitchDef): Group {
     const d = new Drawing();
-    const a = this.def.anchor;
-    glyph(d, 0, 0, 0.55, 0.8, 0.06);
-    d.face(circlePts(0, 0, 0.18, 0.8, 10), SOUL_GOLD);
+    if (sw.kind === 'latch') {
+      // shrine latch: a bar across a ring
+      glyph(d, 0, 0, 0.45, 0.8, 0.05);
+      d.face([[-0.35, -0.06, 0.81], [0.35, -0.06, 0.81], [0.35, 0.06, 0.81], [-0.35, 0.06, 0.81]], SOUL_GOLD);
+    } else if (sw.kind === 'seal') {
+      // crossing seal: a square knot
+      d.line([[-0.4, -0.4, 0.8], [0.4, -0.4, 0.8], [0.4, 0.4, 0.8], [-0.4, 0.4, 0.8]], 0.06, true);
+      d.face([[0, 0.25, 0.81], [0.25, 0, 0.81], [0, -0.25, 0.81], [-0.25, 0, 0.81]], SOUL_GOLD);
+    } else {
+      glyph(d, 0, 0, 0.55, 0.8, 0.06);
+      d.face(circlePts(0, 0, 0.18, 0.8, 10), SOUL_GOLD);
+    }
     const g = d.toMeshes({ ink: SPIRIT_INK });
     ghostify(g, 0.95, 22);
-    g.position.set(a.x, a.y, 0);
+    g.position.set(sw.x, sw.y, 0);
     return g;
   }
 
@@ -290,4 +366,10 @@ export class Level {
     d.face([[x, 2.5, 0.22], [x + 0.7, 2.3, 0.22], [x + 0.6, 2.1, 0.22], [x, 2.25, 0.22]], '#C9503C');
     return d.toMeshes({ ink: this.pal.ink });
   }
+}
+
+function blockX(b: BlockRt): number { return (b.solid.minX + b.solid.maxX) / 2; }
+
+function condMentions(c: Condition, test: (c: Cond) => boolean): boolean {
+  return Array.isArray(c) ? c.some(test) : test(c);
 }

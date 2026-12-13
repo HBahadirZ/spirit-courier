@@ -12,12 +12,12 @@ import { EnemyActor } from './combat/enemyActor';
 import { Encounter, type DefensePress } from './combat/encounter';
 import { DEFAULT_WINDOWS, WIDE_WINDOWS, PLAYER_MAX_POSTURE } from './combat/rules';
 import { ENEMIES } from './content/enemies';
-import { CHAPTER_1 } from './content/chapter1';
-import { RIBBONBANK } from './content/palettes';
-import type { ChapterDef } from './content/types';
+import { chapterById, FIRST_CHAPTER, THEME_PALETTE } from './content/chapters';
+import type { ChapterDef, SwitchDef } from './content/types';
+import { ACTIONS } from './content/actions';
 import { add, clearProgress, cloneProgress, has, loadProgress, newProgress, saveProgress, type Progress } from './core/save';
 
-type Mode = 'title' | 'explore' | 'spirit' | 'combat' | 'memory' | 'chapterEnd';
+type Mode = 'title' | 'explore' | 'spirit' | 'combat' | 'memory' | 'card' | 'chapterEnd';
 
 const SETTINGS_KEY = 'spirit-courier.settings';
 interface Settings { wideTiming: boolean; reducedMotion: boolean }
@@ -31,7 +31,7 @@ export class Game {
   private rig = new CameraRig();
   private effects = new Effects();
   private backdrop: Backdrop;
-  private chapter: ChapterDef = CHAPTER_1;
+  private chapter: ChapterDef = chapterById(FIRST_CHAPTER);
   private progress: Progress;
   private level!: Level;
   private puzzles!: PuzzleFeedback;
@@ -44,13 +44,12 @@ export class Game {
   private settings: Settings;
 
   constructor(private stage: Stage, private input: Input, private hud: Hud) {
-    const pal = RIBBONBANK;
-    this.backdrop = new Backdrop(stage, pal);
+    this.backdrop = new Backdrop(stage, THEME_PALETTE[this.chapter.theme], this.chapter.theme);
     this.courier = new Courier();
     stage.scene.add(this.backdrop.root, this.courier.view, this.spirit.view, this.spirit.tetherLine, this.effects.root);
     this.settings = loadSettings();
     this.rig.reducedMotion = this.settings.reducedMotion;
-    this.progress = loadProgress() ?? newProgress(this.chapter.id, this.chapter.spawnX);
+    this.progress = loadProgress() ?? newProgress(FIRST_CHAPTER, chapterById(FIRST_CHAPTER).spawnX);
     this.loadChapter(cloneProgress(this.progress));
     this.showTitle();
     window.addEventListener('blur', () => this.autoPause());
@@ -61,6 +60,16 @@ export class Game {
 
   private loadChapter(p: Progress): void {
     this.progress = p;
+    const ch = chapterById(p.chapter);
+    if (ch.theme !== this.chapter.theme) {
+      this.stage.scene.remove(this.backdrop.root);
+      this.backdrop.dispose();
+      this.backdrop = new Backdrop(this.stage, THEME_PALETTE[ch.theme], ch.theme);
+      this.stage.scene.add(this.backdrop.root);
+    }
+    this.stage.setSky(THEME_PALETTE[ch.theme].sky);
+    this.chapter = ch;
+    const pal = THEME_PALETTE[ch.theme];
     if (this.level) {
       this.stage.scene.remove(this.level.root, this.level.spiritRoot);
       this.level.dispose();
@@ -69,12 +78,12 @@ export class Game {
     this.actors.clear();
     this.encounter = null;
 
-    this.level = new Level(this.chapter, RIBBONBANK, this.progress);
+    this.level = new Level(this.chapter, pal, this.progress);
     this.stage.scene.add(this.level.root, this.level.spiritRoot);
-    this.puzzles = new PuzzleFeedback(this.chapter, this.level, this.effects, this.rig, this.hud);
+    this.puzzles = new PuzzleFeedback(this.level, this.effects, this.rig, this.hud);
     for (const enc of this.chapter.encounters) {
       if (has(p.resolved, enc.id)) continue;
-      const list = enc.enemies.map((pl) => new EnemyActor(ENEMIES[pl.enemy], pl, RIBBONBANK.ink));
+      const list = enc.enemies.map((pl) => new EnemyActor(ENEMIES[pl.enemy], pl, pal.ink));
       list.forEach((a) => {
         a.inspected = has(p.flags, `inspect.${enc.id}`);
         this.stage.scene.add(a.view);
@@ -105,9 +114,9 @@ export class Game {
     if (fresh) {
       clearProgress();
       this.storySeen.clear();
-      this.loadChapter(newProgress(this.chapter.id, this.chapter.spawnX));
+      this.loadChapter(this.freshProgress());
     } else {
-      this.loadChapter(loadProgress() ?? newProgress(this.chapter.id, this.chapter.spawnX));
+      this.loadChapter(loadProgress() ?? this.freshProgress());
       // a continued game should not replay the opening lines
       for (const s of this.chapter.story) if (s.atX < this.progress.spawnX) this.storySeen.add(s.id);
     }
@@ -116,8 +125,12 @@ export class Game {
     this.mode = 'explore';
   }
 
+  private freshProgress(): Progress {
+    return newProgress(FIRST_CHAPTER, chapterById(FIRST_CHAPTER).spawnX);
+  }
+
   returnToSanctuary(): void {
-    this.loadChapter(loadProgress() ?? newProgress(this.chapter.id, this.chapter.spawnX));
+    this.loadChapter(loadProgress() ?? this.freshProgress());
     this.input.flush();
     this.mode = 'explore';
   }
@@ -162,6 +175,9 @@ export class Game {
       case 'memory':
         if (this.input.wasPressed('interact') || this.input.wasPressed('confirm')) this.closeMemory();
         break;
+      case 'card':
+        if (this.input.wasPressed('interact') || this.input.wasPressed('confirm')) this.closeCard();
+        break;
       default: break;
     }
   }
@@ -201,6 +217,14 @@ export class Game {
       prompt = 'Stand still on solid ground to project';
     }
 
+    // story milestones: unlocks and permanent increases, once, before any rest (beat sheet)
+    for (const m of this.chapter.milestones) {
+      if (c.x >= m.atX && !has(p.flags, `ms.${m.id}`)) {
+        this.grantMilestone(m.id);
+        return;
+      }
+    }
+
     // encounters trigger in physical form only
     for (const enc of this.chapter.encounters) {
       if (has(p.resolved, enc.id) || !this.actors.has(enc.id)) continue;
@@ -218,22 +242,13 @@ export class Game {
       }
     }
     if (!prompt) {
-      const m = this.chapter.prompts.find((pm) => c.x >= pm.atX && c.x < pm.untilX && !this.promptDone(pm.id));
+      const m = this.chapter.prompts.find((pm) => c.x >= pm.atX && c.x < pm.untilX && !(pm.doneWhen && this.level.holds(pm.doneWhen)));
       if (m) prompt = m.text;
     }
     this.hud.setPrompt(prompt);
     this.hud.setResources(p.hp, p.maxHp, p.energy, p.maxEnergy, 0, PLAYER_MAX_POSTURE);
 
     if (c.x >= this.chapter.exitX) this.chapterEnd();
-  }
-
-  private promptDone(id: string): boolean {
-    const p = this.progress;
-    if (id === 'push') return this.level.gateSolved || this.level.blockOnPlate();
-    if (id === 'project') return this.level.bridgeActive;
-    if (id === 'inspect') return has(p.flags, 'inspect.enc01') || has(p.resolved, 'enc01');
-    if (id === 'inspect2') return has(p.flags, 'inspect.enc02') || has(p.resolved, 'enc02');
-    return false;
   }
 
   private patrol(dt: number): void {
@@ -279,16 +294,11 @@ export class Game {
     const sc = s.centre();
     let prompt: string | null = null;
 
-    // anchor (PUZ-02)
-    const a = this.chapter.anchor;
-    if (!this.level.bridgeActive && Math.hypot(sc.x - a.x, sc.y - a.y) < INTERACT_RANGE) {
-      prompt = 'E — Wake the anchor';
-      if (this.input.wasPressed('interact')) {
-        this.level.activateFlag(a.flag);
-        this.level.setSpiritView(true);
-        this.rig.addShake(0.4);
-        this.hud.say('The anchor wakes. A bridge of old ribbon settles over the water.', 4);
-      }
+    // spirit switches: anchors, shrine latches, crossing seals (PUZ-02/03/04/05)
+    for (const sw of this.chapter.switches) {
+      if (this.level.flag(sw.flag) || Math.hypot(sc.x - sw.x, sc.y - sw.y) >= INTERACT_RANGE) continue;
+      prompt = sw.prompt;
+      if (this.input.wasPressed('interact')) this.activateSwitch(sw);
     }
 
     // memories (PUZ-06)
@@ -341,16 +351,71 @@ export class Game {
     this.mode = 'spirit';
   }
 
+  private activateSwitch(sw: SwitchDef): void {
+    this.level.activateFlag(sw.flag);
+    this.level.setSpiritView(true);
+    this.rig.addShake(0.4);
+    this.hud.say(sw.line, 4);
+    this.puzzles.onSwitch(sw);
+  }
+
+  /** Apply a story milestone once: unlocks plus max HP/energy, raising current values by the gain. */
+  private grantMilestone(id: string): void {
+    const m = this.chapter.milestones.find((x) => x.id === id)!;
+    const p = this.progress;
+    add(p.flags, `ms.${m.id}`);
+    for (const u of m.unlocks) add(p.unlocks, u);
+    if (m.maxHp) { p.maxHp += m.maxHp; p.hp += m.maxHp; }
+    if (m.maxEnergy) { p.maxEnergy += m.maxEnergy; p.energy += m.maxEnergy; }
+    const lines = [m.text];
+    for (const u of m.unlocks) lines.push(`Learned ${ACTIONS[u].name}: ${ACTIONS[u].description}`);
+    if (m.maxHp) lines.push(`Maximum life +${m.maxHp}.`);
+    if (m.maxEnergy) lines.push(`Maximum spirit energy +${m.maxEnergy}.`);
+    this.courier.freeze();
+    this.mode = 'card';
+    this.hud.setPrompt(null);
+    this.effects.pulse(this.courier.x, this.courier.y + 1.2, '#F1C76A', 3, 1.2);
+    this.hud.showOverlay(m.title, lines.join('\n'), [{ label: 'Continue', onClick: () => this.closeCard() }], 'memory');
+  }
+
+  private closeCard(): void {
+    this.hud.hideOverlay();
+    this.input.flush();
+    this.mode = 'explore';
+  }
+
   private chapterEnd(): void {
     this.mode = 'chapterEnd';
     this.hud.setPrompt(null);
+    this.courier.freeze();
+    const ch = this.chapter;
     const p = this.progress;
-    p.spawnX = this.chapter.exitX - 2;
-    saveProgress(p);
-    const memories = `${p.memories.length} of ${this.chapter.memories.length} memories found.`;
-    this.hud.showOverlay('Chapter 1 — Ribbonbank', `The ribbons climb toward the Veiled Grove.\n${memories}\nThis is the greybox vertical slice; Chapter 2 is next.`, [
-      { label: 'Play again', onClick: () => this.begin(true) },
-    ]);
+    const found = ch.memories.filter((m) => has(p.memories, m.id)).length;
+    const memories = ch.memories.length ? `${found} of ${ch.memories.length} memories found here.` : '';
+    const title = `Chapter ${ch.number} — ${ch.name}`;
+    if (ch.next) {
+      this.hud.showOverlay(title, [ch.exitText, memories].filter(Boolean).join('\n'), [
+        { label: 'Continue', onClick: () => this.enterNextChapter() },
+      ], 'memory');
+    } else {
+      this.hud.showOverlay(title, [ch.exitText, memories].filter(Boolean).join('\n'), [
+        { label: 'Play again', onClick: () => this.begin(true) },
+      ], 'title');
+    }
+  }
+
+  /** Chapter transitions keep state in memory with no refill; the next sanctuary saves (beat sheet). */
+  private enterNextChapter(): void {
+    const next = chapterById(this.chapter.next!);
+    const p = cloneProgress(this.progress);
+    p.chapter = next.id;
+    p.spawnX = next.spawnX;
+    p.spawnY = 0;
+    this.loadChapter(p);
+    this.hud.hideOverlay();
+    this.input.flush();
+    this.mode = 'explore';
+    this.hud.say(`Chapter ${next.number} — ${next.name}`, 3);
   }
 
   // --------------------------------------------------------------- combat

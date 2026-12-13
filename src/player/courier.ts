@@ -35,6 +35,7 @@ export class Courier {
   private anim: Anim | null = null;
   /** Combat stance: staff held ready instead of planted. */
   combatStance = false;
+  private pushing: string | null = null;
   /** 0 freezes animation (hitstop). */
   animSpeed = 1;
   x = 0;
@@ -87,6 +88,7 @@ export class Courier {
     this.prevY = this.y;
     this.vx = 0;
     if (this.state === 'push') this.state = 'normal';
+    this.pushing = null;
   }
 
   update(dt: number, input: Input, level: Level): void {
@@ -105,25 +107,29 @@ export class Courier {
     const solids = level.solids();
 
     // push / pull: hold interact beside the block while grounded (EXP-04)
-    if (this.state === 'normal' && this.grounded && input.isHeld('interact') && this.besideBlock(level)) {
+    const beside = this.grounded ? level.blockBeside(this.x, this.y, BODY_W / 2) : null;
+    if (this.state === 'normal' && beside && input.isHeld('interact')) {
       this.state = 'push';
+      this.pushing = beside;
     }
     if (this.state === 'push') {
-      if (!input.isHeld('interact') || !this.grounded || !this.besideBlock(level)) {
+      if (!input.isHeld('interact') || !this.grounded || beside !== this.pushing || !this.pushing) {
         this.state = 'normal';
+        this.pushing = null;
       } else {
+        const id = this.pushing;
         const want = ax * PUSH_SPEED * dt;
         if (want !== 0) {
-          const towardBlock = Math.sign(want) === Math.sign(this.blockCenter(level) - this.x);
+          const towardBlock = Math.sign(want) === Math.sign(level.blockX(id) - this.x);
           if (towardBlock) {
-            const moved = level.moveBlock(want);
+            const moved = level.moveBlock(id, want);
             const r = moveBody(this.x, this.y, BODY_W, BODY_H, moved, 0, level.solids());
             this.x = r.x;
           } else {
             const r = moveBody(this.x, this.y, BODY_W, BODY_H, want, 0, solids);
             const actual = r.x - this.x;
             this.x = r.x;
-            if (actual !== 0) level.moveBlock(actual);
+            if (actual !== 0) level.moveBlock(id, actual);
           }
         }
         this.vx = 0;
@@ -162,7 +168,7 @@ export class Courier {
     this.walkPhase += Math.abs(this.vx) * dt * 2.2;
 
     // remember a safe grounded spot for void recovery
-    if (this.grounded && r.ground && r.ground.id !== 'block') {
+    if (this.grounded && r.ground && !r.ground.id?.startsWith('block')) {
       this.safeTimer += dt;
       if (this.safeTimer > 0.25) this.safe = { x: this.x, y: this.y };
     } else {
@@ -172,18 +178,6 @@ export class Courier {
     if (!this.grounded && this.vy <= 0) this.tryGrab(level, ax);
 
     if (this.y < FALL_LIMIT) this.place(this.safe.x, this.safe.y);
-  }
-
-  private besideBlock(level: Level): boolean {
-    const b = level.block;
-    if (Math.abs(this.y - b.minY) > 0.05) return false;
-    const gapRight = b.minX - (this.x + BODY_W / 2);
-    const gapLeft = (this.x - BODY_W / 2) - b.maxX;
-    return (gapRight >= -0.02 && gapRight < 0.12) || (gapLeft >= -0.02 && gapLeft < 0.12);
-  }
-
-  private blockCenter(level: Level): number {
-    return (level.block.minX + level.block.maxX) / 2;
   }
 
   private tryGrab(level: Level, ax: number): void {

@@ -27,6 +27,10 @@ export class Stage {
     window.addEventListener('resize', () => this.resize());
   }
 
+  setSky(sky: string): void {
+    (this.scene.background as Color).set(sky);
+  }
+
   resize(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;

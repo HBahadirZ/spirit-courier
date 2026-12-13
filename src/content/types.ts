@@ -32,6 +32,17 @@ export interface EnemyDef {
   weakness: DamageType;
   weaknessHint: string;
   floating?: boolean;
+  /** Visual scale of the figure (boss/elite read larger). */
+  scale?: number;
+  /** Boss phases: once HP falls to `belowHp` of max, switch to `pattern` (GD-09). */
+  phases?: EnemyPhaseDef[];
+}
+
+export interface EnemyPhaseDef {
+  belowHp: number;
+  pattern: string[];
+  /** Short line shown during the transition, outside any defense window. */
+  line: string;
 }
 
 export type PlayerActionId =
@@ -73,6 +84,11 @@ export interface EncounterDef {
   /** One-time unlocks granted when the fight begins (tutorial). */
   grantsOnStart?: string[];
   tutorial?: boolean;
+  /** Cinematic introduction held before the fight opens (boss, elite). */
+  intro?: { line: string; holdMs: number };
+  /** Optional tip shown on the first player turn (posture, targeting...). */
+  tip?: string;
+  victoryLine?: string;
 }
 
 export interface BoxDef { minX: number; maxX: number; minY: number; maxY: number }
@@ -80,24 +96,86 @@ export interface BoxDef { minX: number; maxX: number; minY: number; maxY: number
 export interface LedgeDef { x: number; y: number; /** Direction the player faces to grab it. */ facing: 1 | -1 }
 
 export interface StoryLine { atX: number; id: string; text: string; seconds?: number }
-export interface PromptMarker { atX: number; untilX: number; id: string; text: string }
+
+/**
+ * World-state test. Every listed part must hold; an array of conditions means
+ * any one of them is enough.
+ */
+export interface Cond { flags?: string[]; plate?: string; resolved?: string[] }
+export type Condition = Cond | Cond[];
+
+export interface PromptMarker { atX: number; untilX: number; id: string; text: string; doneWhen?: Condition }
+
+export interface BlockDef { id: string; x: number; size: number; track: [number, number] }
+export interface PlateDef { id: string; x: number; width: number; /** The block whose weight it reads. */ block: string }
+export interface GateDef {
+  id: string;
+  x: number;
+  width: number;
+  height: number;
+  /** Persistent flag set once the courier has passed (the gate then stays open). */
+  flag: string;
+  opens: Condition;
+  /** Shrine wall the spirit can pass through (PUZ-03). */
+  spiritPass?: boolean;
+}
+export interface BridgeDef { id: string; minX: number; maxX: number; flag: string; /** Deck height (default 0). */ y?: number }
+export interface SwitchDef {
+  id: string;
+  kind: 'anchor' | 'latch' | 'seal';
+  x: number;
+  y: number;
+  flag: string;
+  prompt: string;
+  line: string;
+  /** Where the camera looks to show what changed. */
+  reveal?: { x: number; y: number };
+}
+export interface MilestoneDef {
+  id: string;
+  atX: number;
+  unlocks: PlayerActionId[];
+  maxHp?: number;
+  maxEnergy?: number;
+  title: string;
+  text: string;
+}
+export interface HintZoneDef {
+  id: string;
+  minX: number;
+  maxX: number;
+  solved: Condition;
+  nudge: string;
+  direct: string;
+  focus: { x: number; y: number; spirit?: boolean };
+}
+export interface MemoryDef { id: string; x: number; y: number; stageX: number; title: string; text: string }
+
+export type ThemeId = 'ribbonbank' | 'grove' | 'crossing';
 
 export interface ChapterDef {
   id: string;
+  number: number;
   name: string;
+  theme: ThemeId;
   spawnX: number;
   bounds: [number, number];
   terrain: BoxDef[];
   ledges: LedgeDef[];
-  block: { x: number; size: number; track: [number, number] };
-  plate: { x: number; width: number };
-  gate: { x: number; width: number; height: number };
-  bridge: { minX: number; maxX: number; flag: string };
-  anchor: { x: number; y: number; flag: string };
-  memories: { id: string; x: number; y: number; stageX: number; title: string; text: string }[];
+  blocks: BlockDef[];
+  plates: PlateDef[];
+  gates: GateDef[];
+  bridges: BridgeDef[];
+  switches: SwitchDef[];
+  memories: MemoryDef[];
   sanctuaries: { id: string; x: number }[];
+  milestones: MilestoneDef[];
+  hints: HintZoneDef[];
   encounters: EncounterDef[];
   exitX: number;
+  /** Line shown on the chapter-end card. */
+  exitText: string;
+  next?: string;
   story: StoryLine[];
   prompts: PromptMarker[];
 }

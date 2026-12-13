@@ -1,7 +1,7 @@
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial } from 'three';
 import { circlePts } from './shapes';
 
-interface Particle { mesh: Mesh; mat: MeshBasicMaterial; vx: number; vy: number; life: number; max: number; spin: number; grow: number }
+interface Particle { mesh: Mesh; mat: MeshBasicMaterial; vx: number; vy: number; life: number; max: number; spin: number; grow: number; bolt?: boolean }
 
 const ORDER = 27;
 
@@ -63,6 +63,7 @@ export class Effects {
     if (!p) return null;
     p.mesh.geometry = this.geo[kind];
     p.mesh.visible = true;
+    p.bolt = false;
     p.mesh.rotation.set(0, 0, 0);
     p.mesh.scale.set(1, 1, 1);
     this.active.push(p);
@@ -100,6 +101,23 @@ export class Effects {
     p.mesh.rotation.z = tilt * facing;
   }
 
+  /** A streak flying from (x0,y0) to (x1,y1), arriving after `seconds`. */
+  bolt(x0: number, y0: number, x1: number, y1: number, color: string, seconds = 0.2, size = 1): void {
+    const p = this.take('diamond');
+    if (!p) return;
+    const t = Math.max(0.05, seconds);
+    p.vx = (x1 - x0) / t;
+    p.vy = (y1 - y0) / t;
+    p.life = p.max = t;
+    p.spin = 0;
+    p.grow = 0;
+    p.bolt = true;
+    p.mat.color.set(color);
+    p.mesh.position.set(x0, y0, 0.95);
+    p.mesh.scale.set(0.35 * size, 1.1 * size, 1);
+    p.mesh.rotation.z = Math.atan2(y1 - y0, x1 - x0) - Math.PI / 2;
+  }
+
   pulse(x: number, y: number, color: string, radius = 1.6, life = 0.6): void {
     const p = this.take('ring');
     if (!p) return;
@@ -123,13 +141,13 @@ export class Effects {
       }
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y += p.vy * dt;
-      p.vy -= 9 * dt * (p.mesh.geometry === this.geo.diamond ? 1 : 0);
+      if (!p.bolt) p.vy -= 9 * dt * (p.mesh.geometry === this.geo.diamond ? 1 : 0);
       p.mesh.rotation.z += p.spin * dt;
       const s = p.mesh.scale;
       const g = 1 + p.grow * dt;
       if (p.mesh.geometry === this.geo.ring) s.setScalar(s.x + p.grow * dt);
       else s.set(s.x * g, s.y * g, 1);
-      p.mat.opacity = Math.min(1, (p.life / p.max) * 1.6);
+      p.mat.opacity = p.bolt ? 1 : Math.min(1, (p.life / p.max) * 1.6);
     }
   }
 }

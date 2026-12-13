@@ -4,6 +4,7 @@ import { mix, shade } from '../render/color';
 import { circlePts } from '../render/shapes';
 import { hash2, seeded } from '../core/rng';
 import type { Palette } from '../content/palettes';
+import type { ThemeId } from '../content/types';
 import type { Stage } from '../render/stage';
 
 /** One parallax band. Parallax comes from the perspective camera, not scroll speeds. */
@@ -43,9 +44,9 @@ export class Backdrop {
   private live = new Map<string, Group>();
   private foreOpacity = 1;
 
-  constructor(private stage: Stage, private pal: Palette) {
+  constructor(private stage: Stage, private pal: Palette, private theme: ThemeId = 'ribbonbank') {
     this.sky = this.buildSky();
-    this.shimmer = this.buildShimmer();
+    this.shimmer = theme === 'crossing' ? new Group() : this.buildShimmer();
     this.root.add(this.sky, this.buildGround(), this.shimmer, this.fore);
   }
 
@@ -121,9 +122,25 @@ export class Backdrop {
   }
 
   private buildGround(): Group {
-    // The play path is built by the Level. Behind it: a river, then the far bank.
+    // The play path is built by the Level. Behind it: water or mist, then the far bank.
     const d = new Drawing();
     const { stone, foliage, water } = this.pal;
+    if (this.theme === 'crossing') {
+      // a sea of cloud far below the suspended walkways
+      const c = shade(this.pal.sky, 1.08);
+      d.face([[-2000, -4, 0.6], [2000, -4, 0.6], [2000, -4, -60], [-2000, -4, -60]], c);
+      d.face([[-2000, -4, -60], [2000, -4, -60], [2000, -2.5, -60], [-2000, -2.5, -60]], shade(this.pal.sky, 1.02));
+      return d.toMeshes({ ink: this.pal.ink, lineOpacity: 0.4 });
+    }
+    if (this.theme === 'grove') {
+      // still, dark pond under the roots, then a mossy bank
+      const pond = shade(foliage, 0.6);
+      d.face([[-2000, -0.6, 0.6], [2000, -0.6, 0.6], [2000, -0.6, -8.5], [-2000, -0.6, -8.5]], pond);
+      d.face([[-2000, -0.6, -8.5], [2000, -0.6, -8.5], [2000, 0.3, -8.5], [-2000, 0.3, -8.5]], shade(stone, 0.7));
+      d.face([[-2000, 0.3, -8.5], [2000, 0.3, -8.5], [2000, 0.3, -11], [-2000, 0.3, -11]], shade(foliage, 0.85));
+      d.line([[-2000, 0.3, -8.5], [2000, 0.3, -8.5]], BASE_INK);
+      return d.toMeshes({ ink: this.pal.ink });
+    }
     const wy = -0.6;
     const wc = water ?? shade(stone, 0.7);
     d.face([[-2000, wy, 0.6], [2000, wy, 0.6], [2000, wy, -4], [-2000, wy, -4]], shade(wc, 0.92));
@@ -137,7 +154,7 @@ export class Backdrop {
   private buildShimmer(): Group {
     const d = new Drawing();
     const rng = seeded(77);
-    const c = shade(this.pal.water ?? this.pal.sky, 1.35);
+    const c = this.theme === 'grove' ? shade(this.pal.foliage, 0.95) : shade(this.pal.water ?? this.pal.sky, 1.35);
     for (let x = -60; x < 60; x += 6) {
       for (let k = 0; k < 3; k++) {
         const z = -1.8 - rng() * 6.2;
@@ -157,7 +174,9 @@ export class Backdrop {
     const z = layer.z;
     const ink = this.pal.ink;
 
-    switch (layer.kind) {
+    if (this.theme === 'grove') this.groveChunk(d, layer, x0, z, rng, tint);
+    else if (this.theme === 'crossing') this.crossingChunk(d, layer, x0, z, rng, tint);
+    else switch (layer.kind) {
       case 'far': {
         // two overlapping ridge lines: the farther one paler
         for (const [dz, base, hk, fadeK] of [[-30, 32, 0.9, 0.12], [0, 20, 0.85, 0]] as const) {
@@ -228,6 +247,124 @@ export class Backdrop {
     return d.toMeshes({ ink, lineWidthScale: inkScale, lineOpacity: 1 - layer.fade * 0.6 });
   }
 
+  /** Veiled Grove: tall dark trunks, root arches, shrine gates with bells, mist. */
+  private groveChunk(d: Drawing, layer: Layer, x0: number, z: number, rng: Rng, tint: (c: string | Color, k?: number) => Color): void {
+    const { foliage, stone } = this.pal;
+    switch (layer.kind) {
+      case 'far': {
+        // misty serrated tree line
+        const pts: Vec3[] = [];
+        const steps = 24;
+        for (let s = 0; s <= steps; s++) {
+          const x = x0 + (s / steps) * layer.chunk;
+          pts.push([x, 14 + rng() * 6 + (s % 2) * 7, z]);
+        }
+        for (let s = 0; s < steps; s++) d.face([[pts[s][0], -5, z], [pts[s + 1][0], -5, z], pts[s + 1], pts[s]], tint(foliage, 0.8));
+        d.line(pts, BASE_INK * 5);
+        break;
+      }
+      case 'mid': {
+        for (let i = 0; i < 7; i++) {
+          const x = x0 + rng() * layer.chunk;
+          pine(d, x, z + rng() * 2, 8 + rng() * 6, tint(foliage, 0.75 + rng() * 0.15), tint(stone, 0.5), BASE_INK * 2.5);
+        }
+        if (rng() < 0.5) shrineGate(d, x0 + rng() * layer.chunk, z + 3, 4, tint('#7C4E44'), BASE_INK * 2.5);
+        break;
+      }
+      case 'near': {
+        const n = 3 + Math.floor(rng() * 3);
+        for (let i = 0; i < n; i++) {
+          const x = x0 + rng() * layer.chunk;
+          const r = rng();
+          if (r < 0.4) trunk(d, x, z, 1.2 + rng() * 0.8, tint(stone, 0.6), tint(foliage, 0.7), BASE_INK * 1.6, rng);
+          else if (r < 0.62) rootArch(d, x, z + 1, 3 + rng() * 2, tint(stone, 0.55), BASE_INK * 1.4);
+          else if (r < 0.8) bellGate(d, x, z + 1.5, 3.2, tint('#7C4E44'), BASE_INK * 1.3);
+          else ribbonPost(d, x, z + 1.5, 2.4, BASE_INK * 1.2, rng);
+        }
+        break;
+      }
+      case 'river': {
+        // low mist banks and a few fallen roots in the pond
+        if (rng() < 0.7) mistBand(d, x0 + rng() * layer.chunk, 0.2 + rng() * 0.6, -3 - rng() * 4, 6 + rng() * 6, mix(this.pal.sky, foliage, 0.35));
+        if (rng() < 0.5) reeds(d, x0 + rng() * layer.chunk, -3 - rng() * 4, tint(foliage, 1.1), BASE_INK, rng, -0.6);
+        break;
+      }
+      case 'clouds': {
+        mistBand(d, x0 + rng() * layer.chunk, 8 + rng() * 10, z, 40 + rng() * 30, tint(this.pal.sky, 1.08));
+        break;
+      }
+      case 'fore': {
+        if (rng() < 0.5) {
+          const x = x0 + rng() * layer.chunk;
+          if (rng() < 0.6) fern(d, x, z, shade(foliage, 0.55), BASE_INK * 1.2, rng, -2.2);
+          else rootArch(d, x, z, 2.2, shade(stone, 0.45), BASE_INK * 1.2, -2.2);
+        }
+        break;
+      }
+    }
+  }
+
+  /** Crossing Above: enormous pillars, suspended walkways, lanterns, drifting souls. */
+  private crossingChunk(d: Drawing, layer: Layer, x0: number, z: number, rng: Rng, tint: (c: string | Color, k?: number) => Color): void {
+    const { stone } = this.pal;
+    const light = this.pal.light ?? '#F5DDA2';
+    switch (layer.kind) {
+      case 'far': {
+        // the monumental crossing gate and far pillars on the horizon
+        if (index(x0, layer.chunk) % 2 === 0) crossingGate(d, x0 + layer.chunk * 0.5, z, 60, tint(stone, 0.9), BASE_INK * 6);
+        for (let i = 0; i < 3; i++) pillar(d, x0 + rng() * layer.chunk, -40, 40 + rng() * 30, z + 5, 5 + rng() * 3, tint(stone, 0.85), BASE_INK * 5);
+        break;
+      }
+      case 'mid': {
+        // distant walkways between pillars
+        const y = 2 + rng() * 10;
+        const wx = x0 + rng() * layer.chunk * 0.5;
+        const w = 20 + rng() * 25;
+        pillar(d, wx, -30, y + 18, z, 2.4, tint(stone, 0.8), BASE_INK * 2.5);
+        pillar(d, wx + w, -30, y + 14, z, 2.4, tint(stone, 0.8), BASE_INK * 2.5);
+        walkway(d, wx, wx + w, y, z + 0.5, tint(stone, 0.95), BASE_INK * 2.5);
+        break;
+      }
+      case 'near': {
+        const n = 2 + Math.floor(rng() * 2);
+        for (let i = 0; i < n; i++) {
+          const x = x0 + rng() * layer.chunk;
+          if (rng() < 0.55) {
+            pillar(d, x, -20, 22 + rng() * 6, z, 1.6 + rng() * 0.8, tint(stone, 0.95), BASE_INK * 1.6);
+            lantern(d, x + 1.8, 4 + rng() * 3, z + 0.5, light, BASE_INK);
+          } else {
+            ribbonPost(d, x, z + 1.5, 2.6, BASE_INK * 1.2, rng);
+          }
+        }
+        break;
+      }
+      case 'river': {
+        // drifting souls: small motes of light in the air around the path
+        const n = 4 + Math.floor(rng() * 4);
+        for (let i = 0; i < n; i++) {
+          const x = x0 + rng() * layer.chunk, y = 1 + rng() * 7, sz = -1.5 - rng() * 6;
+          const s = 0.08 + rng() * 0.1;
+          d.face([[x, y + s * 1.6, sz], [x + s, y, sz], [x, y - s * 1.6, sz], [x - s, y, sz]], rng() < 0.6 ? light : '#CFE9F0');
+        }
+        break;
+      }
+      case 'clouds': {
+        const n = 1 + Math.floor(rng() * 3);
+        for (let i = 0; i < n; i++) cloud(d, x0 + rng() * layer.chunk, -12 + rng() * 50, z, 12 + rng() * 16, tint(this.pal.sky, 1.12), BASE_INK * 4, rng);
+        break;
+      }
+      case 'fore': {
+        if (rng() < 0.35) {
+          // soul ribbons hanging into frame from above
+          const x = x0 + rng() * layer.chunk;
+          d.line([[x, 12, z], [x + 0.3, 8.5, z], [x - 0.2, 6.5 + rng(), z]], 0.07);
+          d.face([[x - 0.2, 6.6, z + 0.01], [x + 0.3, 6.2, z + 0.01], [x + 0.15, 5.6, z + 0.01], [x - 0.3, 6.0, z + 0.01]], RIBBON_GOLD);
+        }
+        break;
+      }
+    }
+  }
+
   dispose(): void {
     for (const g of this.live.values()) disposeGroup(g);
     this.live.clear();
@@ -235,6 +372,94 @@ export class Backdrop {
 }
 
 type Rng = () => number;
+
+function index(x0: number, chunk: number): number { return Math.abs(Math.round(x0 / chunk)); }
+
+function pine(d: Drawing, x: number, z: number, h: number, leaf: Color, trunkC: Color, ink: number): void {
+  d.shape([[x - 0.25, 0, z], [x + 0.25, 0, z], [x + 0.18, h * 0.35, z], [x - 0.18, h * 0.35, z]], trunkC, ink);
+  for (let i = 0; i < 3; i++) {
+    const y0 = h * (0.25 + i * 0.22), w = h * (0.32 - i * 0.08);
+    d.shape([[x - w, y0, z + 0.01 * i], [x + w, y0, z + 0.01 * i], [x, y0 + h * 0.38, z + 0.01 * i]], shade(leaf, 1 + i * 0.08), ink);
+  }
+}
+
+/** Massive grove trunk rising out of frame, with a buttress root. */
+function trunk(d: Drawing, x: number, z: number, w: number, bark: Color, moss: Color, ink: number, rng: Rng): void {
+  d.shape([[x - w, 0, z], [x + w, 0, z], [x + w * 0.7, 30, z], [x - w * 0.7, 30, z]], bark, ink);
+  d.shape([[x - w, 0, z + 0.01], [x - w * 2.2, 0, z + 0.01], [x - w * 0.9, 1.5, z + 0.01]], shade(bark, 0.9), ink);
+  d.shape([[x + w, 0, z + 0.01], [x + w * 2, 0, z + 0.01], [x + w * 0.85, 1.2, z + 0.01]], shade(bark, 0.9), ink);
+  for (let i = 0; i < 3; i++) {
+    const y = 2 + rng() * 6;
+    d.face([[x - w * 0.8, y, z + 0.02], [x + w * 0.6, y + 0.3, z + 0.02], [x + w * 0.5, y + 0.7, z + 0.02], [x - w * 0.7, y + 0.5, z + 0.02]], moss);
+  }
+}
+
+function rootArch(d: Drawing, x: number, z: number, w: number, color: Color, ink: number, baseY = 0): void {
+  const pts: Vec3[] = [];
+  const n = 10;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    pts.push([x - w / 2 + t * w, baseY + Math.sin(t * Math.PI) * w * 0.45, z]);
+  }
+  const inner = pts.map((p) => [p[0], baseY + (p[1] - baseY) * 0.75, z] as Vec3).reverse();
+  d.shape([...pts, ...inner], color, ink);
+}
+
+function bellGate(d: Drawing, x: number, z: number, h: number, color: Color, ink: number): void {
+  shrineGate(d, x, z, h, color, ink);
+  // a small bronze bell under the lintel
+  d.line([[x, h, z + 0.02], [x, h - 0.5, z + 0.02]], ink * 0.7);
+  d.shape([[x - 0.18, h - 0.5, z + 0.03], [x + 0.18, h - 0.5, z + 0.03], [x + 0.3, h - 1.0, z + 0.03], [x - 0.3, h - 1.0, z + 0.03]], '#8FA39E', ink);
+}
+
+function fern(d: Drawing, x: number, z: number, color: C, ink: number, rng: Rng, baseY = 0): void {
+  for (let i = 0; i < 5; i++) {
+    const a = -1.1 + i * 0.55 + (rng() - 0.5) * 0.2;
+    const len = 1.2 + rng() * 0.8;
+    const tx = x + Math.sin(a) * len, ty = baseY + Math.cos(a) * len;
+    d.face([[x - 0.05, baseY, z], [x + 0.05, baseY, z], [tx, ty, z]], color);
+    d.line([[x, baseY, z], [tx, ty, z]], ink * 0.6);
+  }
+}
+
+function mistBand(d: Drawing, x: number, y: number, z: number, w: number, color: C): void {
+  const pts: Vec3[] = [];
+  const n = 12;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    pts.push([x - w / 2 + t * w, y + Math.sin(t * Math.PI) * w * 0.05, z]);
+  }
+  for (let i = n; i >= 0; i--) {
+    const t = i / n;
+    pts.push([x - w / 2 + t * w, y - Math.sin(t * Math.PI) * w * 0.02, z]);
+  }
+  d.face(pts, color);
+}
+
+function pillar(d: Drawing, x: number, y0: number, y1: number, z: number, w: number, color: C, ink: number): void {
+  d.shape([[x - w / 2, y0, z], [x + w / 2, y0, z], [x + w / 2, y1, z], [x - w / 2, y1, z]], color, ink);
+  d.shape([[x - w * 0.7, y1, z + 0.01], [x + w * 0.7, y1, z + 0.01], [x + w * 0.6, y1 + w * 0.3, z + 0.01], [x - w * 0.6, y1 + w * 0.3, z + 0.01]], shade(color, 0.85), ink);
+  d.line([[x - w * 0.15, y0, z + 0.01], [x - w * 0.15, y1, z + 0.01]], ink * 0.5);
+}
+
+function walkway(d: Drawing, x0: number, x1: number, y: number, z: number, color: C, ink: number): void {
+  const sag = (x1 - x0) * 0.04;
+  d.shape([[x0, y, z], [(x0 + x1) / 2, y - sag, z], [x1, y, z], [x1, y - 0.5, z], [(x0 + x1) / 2, y - sag - 0.5, z], [x0, y - 0.5, z]], color, ink);
+  d.line([[x0, y + 1.2, z], [(x0 + x1) / 2, y + 1.2 - sag * 1.5, z], [x1, y + 1.2, z]], ink * 0.7);
+}
+
+function lantern(d: Drawing, x: number, y: number, z: number, color: string, ink: number): void {
+  d.line([[x - 1.6, y + 0.9, z], [x, y + 0.9, z], [x, y + 0.5, z]], ink);
+  d.shape([[x - 0.22, y + 0.5, z + 0.01], [x + 0.22, y + 0.5, z + 0.01], [x + 0.18, y - 0.1, z + 0.01], [x - 0.18, y - 0.1, z + 0.01]], color, ink);
+}
+
+function crossingGate(d: Drawing, x: number, z: number, h: number, color: C, ink: number): void {
+  const w = h * 0.8;
+  pillar(d, x - w / 2, -40, h, z, h * 0.09, color, ink);
+  pillar(d, x + w / 2, -40, h, z, h * 0.09, color, ink);
+  d.shape([[x - w / 2 - h * 0.15, h + 2, z + 0.02], [x + w / 2 + h * 0.15, h + 2, z + 0.02], [x + w / 2 + h * 0.2, h + 6, z + 0.02], [x - w / 2 - h * 0.2, h + 6, z + 0.02]], shade(color, 0.85), ink);
+  d.shape([[x - w / 2, h * 0.8, z + 0.02], [x + w / 2, h * 0.8, z + 0.02], [x + w / 2, h * 0.86, z + 0.02], [x - w / 2, h * 0.86, z + 0.02]], shade(color, 0.9), ink);
+}
 type C = Color;
 
 function hill(d: Drawing, cx: number, w: number, h: number, z: number, fill: C, ink: number): void {

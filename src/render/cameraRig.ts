@@ -18,6 +18,8 @@ export class CameraRig {
   focus = { x: 0, y: 0 };
   /** Width of the staged fight (player to farthest enemy) the combat view must keep in frame. */
   combatSpan = 6;
+  /** Tallest combatant, so a boss's head stays in frame. */
+  combatHeight = 2.4;
   side: -1 | 1 = -1;
   reducedMotion = false;
   private shake = 0;
@@ -67,9 +69,11 @@ export class CameraRig {
       const th = this.side * 0.6;
       // keep every combatant in frame on narrow windows
       const tanH = Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
-      const dist = Math.max(9.5, (this.combatSpan / 2 + 2.2) / tanH);
-      const cx = new Vector3(this.focus.x + Math.sin(th) * dist, this.focus.y + 2.4, Math.cos(th) * dist);
-      const cl = new Vector3(this.focus.x, this.focus.y + 1.0, 0);
+      const tanV = Math.tan((camera.fov * Math.PI) / 360);
+      const lift = Math.max(0, this.combatHeight - 2.6) * 0.45;
+      const dist = Math.max(9.5, (this.combatSpan / 2 + 2.2) / tanH, (this.combatHeight * 0.75 + 1) / tanV);
+      const cx = new Vector3(this.focus.x + Math.sin(th) * dist, this.focus.y + 2.4 + lift, Math.cos(th) * dist);
+      const cl = new Vector3(this.focus.x, this.focus.y + 1.0 + lift, 0);
       this.pos.lerpVectors(ex, cx, b);
       this.look.lerpVectors(el, cl, b);
     } else {

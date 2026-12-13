@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ENEMIES } from '../content/enemies';
 import {
   earnsCounter, hitEnemy, judgePress, newEnemyCombat, settleStagger, strikePlayer,
-  canAfford, spend, nextAttack, PLAYER_MAX_POSTURE, type PlayerCombat,
+  canAfford, spend, nextAttack, advancePhase, PLAYER_MAX_POSTURE, type PlayerCombat,
 } from './rules';
 
 const player = (o: Partial<PlayerCombat> = {}): PlayerCombat => ({
@@ -86,5 +86,35 @@ describe('counter, energy and patterns', () => {
     const e = newEnemyCombat(ENEMIES.reed_warden);
     const seq = Array.from({ length: 6 }, () => nextAttack(e));
     expect(seq).toEqual(['sweep', 'sweep', 'twin_swing', 'sweep', 'twin_swing', 'sweep']);
+  });
+});
+
+describe('boss phases', () => {
+  it('switches the Keeper to its phase-2 pattern at 50% HP, once, between turns', () => {
+    const e = newEnemyCombat(ENEMIES.keeper);
+    expect(nextAttack(e)).toBe('lantern');
+    expect(advancePhase(e)).toBeNull();
+    e.hp = Math.floor(ENEMIES.keeper.maxHp * 0.5);
+    const ph = advancePhase(e);
+    expect(ph?.belowHp).toBe(0.5);
+    expect(e.phase).toBe(1);
+    expect(nextAttack(e)).toBe('crossing_rite');
+    expect(advancePhase(e)).toBeNull();
+  });
+
+  it('never advances a purified enemy or one without phases', () => {
+    const k = newEnemyCombat(ENEMIES.keeper);
+    k.hp = 0;
+    expect(advancePhase(k)).toBeNull();
+    const w = newEnemyCombat(ENEMIES.reed_warden);
+    w.hp = 1;
+    expect(advancePhase(w)).toBeNull();
+  });
+
+  it('every pattern entry names a defined attack', () => {
+    for (const def of Object.values(ENEMIES)) {
+      const all = [def.pattern, ...(def.phases ?? []).map((p) => p.pattern)].flat();
+      for (const id of all) expect(def.attacks[id], `${def.id}.${id}`).toBeDefined();
+    }
   });
 });

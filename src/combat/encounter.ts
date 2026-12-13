@@ -9,7 +9,7 @@ import { add, has, type Progress } from '../core/save';
 import type { EnemyActor } from './enemyActor';
 import {
   PLAYER_MAX_POSTURE, PARRY_POSTURE_TO_ATTACKER, canAfford, earnsCounter, hitEnemy, judgePress,
-  nextAttack, settleStagger, spend, strikePlayer, type DefenseKind, type DefenseOutcome,
+  advancePhase, nextAttack, settleStagger, spend, strikePlayer, type DefenseKind, type DefenseOutcome,
   type PlayerCombat, type Windows,
 } from './rules';
 
@@ -29,7 +29,7 @@ export interface EncounterHost {
 
 type Phase =
   | 'enter' | 'menu' | 'target' | 'act' | 'skip'
-  | 'enemy' | 'counter' | 'victory' | 'exit' | 'defeat' | 'done';
+  | 'enemy' | 'transition' | 'counter' | 'victory' | 'exit' | 'defeat' | 'done';
 
 interface StrikeState {
   markerMs: number;
@@ -42,6 +42,8 @@ interface StrikeState {
 
 const ENTER_MS = 1100;
 const EXIT_MS = 900;
+/** Boss phase change: a held beat between turns, never inside a defense window. */
+const TRANSITION_MS = 2000;
 const RING_LEAD_MS = 750;
 const INK = '#302E34';
 const SPIRIT = '#9FE3EA';
@@ -73,6 +75,7 @@ export class Encounter {
 
   private action: PlayerActionDef | null = null;
   private actStrike = 0;
+  private actBolt = 0;
 
   private queue: number[] = [];
   private actorIdx = -1;
@@ -89,6 +92,9 @@ export class Encounter {
   private freezeUntil = 0;
   private heldPresses: DefensePress[] = [];
   private firstParryShown = false;
+  private introShown = false;
+  private tipShown = false;
+  private transitionIdx = -1;
 
   constructor(readonly def: EncounterDef, readonly enemies: EnemyActor[], private host: EncounterHost) {
     const p = host.progress;
@@ -113,6 +119,7 @@ export class Encounter {
     rig.focus = { x: this.focusX(), y: 0 };
     const xs = [this.def.playerStageX, ...this.def.enemies.map((e) => e.stageX)];
     rig.combatSpan = Math.max(...xs) - Math.min(...xs);
+    rig.combatHeight = Math.max(2.4, ...this.enemies.map((e) => e.y + e.height));
     hud.setCombat(true);
     hud.setPrompt(null);
     for (const g of this.def.grantsOnStart ?? []) {
@@ -166,7 +173,20 @@ export class Encounter {
 
     switch (this.phase) {
       case 'enter': {
-        const k = ease(this.t / ENTER_MS);
+        const intro = this.def.intro;
+        const hold = intro ? intro.holdMs : 0;
+        if (intro && this.t < hold) {
+          // cinematic intro: the camera turns in slowly while the guardian is named
+          rig.combatBlend = ease(this.t / (hold + ENTER_MS));
+          if (!this.introShown) {
+            this.introShown = true;
+            this.host.hud.say(intro.line, (hold + ENTER_MS) / 1000);
+            this.host.rig.addShake(0.3);
+          }
+          break;
+        }
+        const k = ease((this.t - hold) / ENTER_MS);
+        if (intro) rig.combatBlend = Math.max(rig.combatBlend, k);
         rig.combatBlend = k;
         courier.x = this.fromX + (this.def.playerStageX - this.fromX) * k;
         courier.facing = 1;
@@ -174,7 +194,7 @@ export class Encounter {
           e.x = this.enemyFromX[i] + (e.place.stageX - this.enemyFromX[i]) * k;
           e.facing = -1;
         });
-        if (this.t >= ENTER_MS) this.beginPlayerTurn();
+        if (this.t - hold >= ENTER_MS) this.beginPlayerTurn();
         break;
       }
       case 'menu': this.updateMenu(input); break;
@@ -182,6 +202,13 @@ export class Encounter {
       case 'act': this.updateAct(); break;
       case 'skip': if (this.t > 1000) this.beginEnemyPhase(); break;
       case 'enemy': this.updateEnemy(presses); break;
+      case 'transition': {
+        const e = this.enemies[this.transitionIdx];
+        const k = Math.min(1, this.t / TRANSITION_MS);
+        if (e) e.pose.lean = -0.25 * Math.sin(k * Math.PI);
+        if (this.t >= TRANSITION_MS) this.startEnemyQueue();
+        break;
+      }
       case 'counter': this.updateCounter(); break;
       case 'victory':
         if (this.t > 600 && this.enemies.every((e) => e.state !== 'purifying')) this.go('exit');
@@ -219,6 +246,9 @@ export class Encounter {
     if (this.def.tutorial && this.tutorialStep === 0) {
       this.tutorialStep = 1;
       this.host.hud.showTip('Your turn. Choose an action with W/S and E (or the mouse). Light Strike is free and reliable.', 7);
+    } else if (this.def.tip && !this.tipShown) {
+      this.tipShown = true;
+      this.host.hud.showTip(this.def.tip, 8);
     }
   }
 
@@ -325,6 +355,11 @@ export class Encounter {
     const kind = a.id === 'guard' ? 'guard' : a.id === 'heavy' ? 'heavy' : a.spirit ? 'cast' : 'light';
     this.host.courier.play(kind, a.durationMs, first);
     this.actStrike = 0;
+    this.actBolt = 0;
+    if (a.id === 'passage_of_souls') {
+      this.host.hud.say('Every ribbon on the road answers at once.', 2.2);
+      this.host.effects.pulse(this.host.courier.x, this.host.courier.y + 1.2, GOLD, 3.5, 1.2);
+    }
     this.go('act');
   }
 
@@ -342,6 +377,19 @@ export class Encounter {
       const back = ease((t - (a.durationMs - 300)) / 300);
       courier.poseOffset.x = reach * (out - back);
     }
+    // spirit bolts leave the staff head shortly before each impact
+    if (a.spirit && target) {
+      const travel = a.id === 'passage_of_souls' ? 420 : 200;
+      while (this.actBolt < a.strikes.length && t >= a.strikes[this.actBolt].atMs - travel) {
+        this.actBolt++;
+        const fx = this.host.effects;
+        const sx = courier.x + 0.7, sy = courier.y + 2.0;
+        const tx = target.x - 0.3, ty = target.centreY;
+        const col = a.id === 'soul_fracture' ? GOLD : SPIRIT;
+        const n = a.id === 'passage_of_souls' ? 9 : 1;
+        for (let i = 0; i < n; i++) fx.bolt(sx, sy + (i - (n - 1) / 2) * 0.25, tx, ty, col, travel / 1000, n > 1 ? 0.6 : 1);
+      }
+    }
     while (this.actStrike < a.strikes.length && t >= a.strikes[this.actStrike].atMs) {
       const s = a.strikes[this.actStrike++];
       if (target && target.alive && a.damageType) {
@@ -353,9 +401,20 @@ export class Encounter {
         this.hitstop(big ? STOP.heavy : STOP.hit);
         const fx = this.host.effects;
         const hx = target.x - 0.3, hy = target.centreY;
-        if (a.spirit) {
-          fx.burst(hx, hy, SPIRIT, big ? 22 : 12, big ? 7 : 5, 1);
-          fx.pulse(hx, hy, SPIRIT, big ? 3 : 1.6);
+        if (a.id === 'soul_fracture') {
+          // the stance cracks: gold shards and a hard ring
+          fx.burst(hx, hy, GOLD, 18, 7, 0, 0.2);
+          fx.slash(hx, hy, 1, GOLD, 1.5, 1.2);
+          fx.slash(hx, hy, -1, GOLD, 1.3, 0.4);
+          fx.pulse(hx, hy, GOLD, 2.2, 0.5);
+        } else if (a.id === 'passage_of_souls') {
+          fx.burst(hx, hy, SPIRIT, 30, 8, 0, 0.24);
+          fx.burst(hx, hy, GOLD, 20, 5, 0, 0.18);
+          fx.pulse(hx, hy, SPIRIT, 4.5, 1.1);
+          fx.pulse(hx, hy, GOLD, 3, 0.8);
+        } else if (a.spirit) {
+          fx.burst(hx, hy, SPIRIT, a.id === 'spirit_barrage' ? 7 : 12, 5, 1);
+          fx.pulse(hx, hy, SPIRIT, a.id === 'spirit_barrage' ? 1.1 : 1.6);
         } else {
           fx.burst(hx, hy, INK, big ? 16 : 10, big ? 6.5 : 5, 1);
           fx.slash(hx - 0.2, hy + 0.1, 1, '#FFF6E0', big ? 1.7 : 1.3, big ? -0.6 : -0.3);
@@ -386,6 +445,26 @@ export class Encounter {
   // ------------------------------------------------------------- enemy turn
 
   private beginEnemyPhase(): void {
+    // boss phase changes happen here: after the player's action, before any strike
+    for (const i of this.livingIdx()) {
+      const e = this.enemies[i];
+      const next = advancePhase(e.combat);
+      if (next) {
+        this.transitionIdx = i;
+        e.setRing(null);
+        this.host.hud.say(next.line, TRANSITION_MS / 1000 + 1.5);
+        this.host.rig.addShake(0.7);
+        this.host.effects.pulse(e.x, e.centreY, '#9FE3EA', 4, 1.2);
+        this.host.effects.burst(e.x, e.centreY, '#302E34', 24, 6, 0, 0.2);
+        this.popAt(e.x, e.centreY + 1.6, 'The guardian changes', 'info');
+        this.go('transition');
+        return;
+      }
+    }
+    this.startEnemyQueue();
+  }
+
+  private startEnemyQueue(): void {
     this.queue = this.livingIdx();
     this.go('enemy');
     this.nextEnemy();
@@ -564,7 +643,7 @@ export class Encounter {
     hud.hideTip();
     for (const e of this.enemies) e.setRing(null);
     this.go('victory');
-    hud.say(this.enemies.length > 1 ? 'Released. Go on, all of you.' : 'Released. Go on — the river remembers the way.', 3.5);
+    hud.say(this.def.victoryLine ?? (this.enemies.length > 1 ? 'Released. Go on, all of you.' : 'Released. Go on — the river remembers the way.'), 3.5);
   }
 
   private finish(): void {

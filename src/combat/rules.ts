@@ -2,7 +2,7 @@
  * Pure combat rules (GDD GD-07). No rendering, no timers: everything here is
  * deterministic so it can be unit tested independently of the renderer.
  */
-import type { DamageType, EnemyDef, StrikeDef } from '../content/types';
+import type { DamageType, EnemyDef, StrikeDef, EnemyPhaseDef } from '../content/types';
 
 export const PLAYER_MAX_POSTURE = 60;
 
@@ -30,10 +30,30 @@ export interface EnemyCombat {
   posture: number;
   staggered: boolean;
   patternIndex: number;
+  /** 0 = base pattern; n = def.phases[n - 1]. */
+  phase: number;
 }
 
 export function newEnemyCombat(def: EnemyDef): EnemyCombat {
-  return { def, hp: def.maxHp, posture: 0, staggered: false, patternIndex: 0 };
+  return { def, hp: def.maxHp, posture: 0, staggered: false, patternIndex: 0, phase: 0 };
+}
+
+export function currentPattern(e: EnemyCombat): string[] {
+  return e.phase > 0 && e.def.phases ? e.def.phases[e.phase - 1].pattern : e.def.pattern;
+}
+
+/**
+ * Advance a living enemy to its next phase when HP has fallen past the
+ * threshold. Call between turns only, never inside a defense window.
+ */
+export function advancePhase(e: EnemyCombat): EnemyPhaseDef | null {
+  const phases = e.def.phases;
+  if (!phases || e.hp <= 0 || e.phase >= phases.length) return null;
+  const next = phases[e.phase];
+  if (e.hp > e.def.maxHp * next.belowHp) return null;
+  e.phase++;
+  e.patternIndex = 0;
+  return next;
 }
 
 export function isAlive(e: { hp: number }): boolean { return e.hp > 0; }
@@ -103,7 +123,8 @@ export function spend(p: PlayerCombat, cost: number | 'all'): void {
 
 /** Next attack from the enemy's deterministic pattern. */
 export function nextAttack(e: EnemyCombat): string {
-  const id = e.def.pattern[e.patternIndex % e.def.pattern.length];
+  const pattern = currentPattern(e);
+  const id = pattern[e.patternIndex % pattern.length];
   e.patternIndex++;
   return id;
 }
