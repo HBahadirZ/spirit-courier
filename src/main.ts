@@ -3,6 +3,7 @@ import { GameLoop } from './core/loop';
 import { Input } from './core/input';
 import { Stage } from './render/stage';
 import { Hud } from './ui/hud';
+import { TouchControls } from './ui/touch';
 import { Game } from './game';
 import { RIBBONBANK } from './content/palettes';
 import { chapterById } from './content/chapters';
@@ -18,6 +19,7 @@ const canvas = document.getElementById('game') as HTMLCanvasElement;
 const stage = new Stage(canvas, RIBBONBANK.sky);
 const input = new Input();
 const hud = new Hud();
+new TouchControls(input, document.body, () => { hud.touchMode = true; });
 const game = new Game(stage, input, hud);
 
 const loop = new GameLoop({

@@ -104,7 +104,7 @@ export class Encounter {
 
   /** Defend prompt under the fight while a ring is closing (every enemy attack). */
   private defendPrompt(on: boolean): void {
-    const text = on ? (this.pad ? 'A dodge  ·  Y parry' : 'Space dodge  ·  Q parry') : '';
+    const text = on ? (this.input?.touchActive ? 'Jump to dodge  ·  Spirit to parry' : this.pad ? 'A dodge  ·  Y parry' : 'Space dodge  ·  Q parry') : '';
     if (text === this.promptShown) return;
     this.promptShown = text;
     this.host.hud.setPrompt(text || null);

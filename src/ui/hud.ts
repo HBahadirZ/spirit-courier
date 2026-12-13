@@ -18,6 +18,19 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, parent?
   return e;
 };
 
+/** Keyboard wording → on-screen button wording, longest phrases first. */
+const TOUCH_WORDS: [string, string][] = [
+  ['A / D to walk · Space to jump', 'Hold ◀ ▶ to walk · tap Jump to jump'],
+  ['W or Space to climb · S to let go', 'Jump to climb · ▼ to let go'],
+  ['Choose an action with W/S and E (or the mouse)', 'Tap an action'],
+  ['Choose a target with A/D, confirm with E. Q to go back.', 'Choose a target with ◀ ▶, confirm with Act. Spirit goes back.'],
+  ['Space to dodge, or Q to parry', 'Jump to dodge, or Spirit to parry'],
+  ['Hold E', 'Hold Act'],
+  ['E — ', 'Act — '],
+  ['(Q)', '(Spirit)'],
+  ['Q to project', 'Spirit to project'],
+];
+
 export class Hud {
   private root: HTMLDivElement;
   private resources: HTMLDivElement;
@@ -117,7 +130,7 @@ export class Hud {
   }
 
   setPrompt(text: string | null): void {
-    this.prompt.textContent = text ?? '';
+    this.prompt.textContent = text ? this.keys(text) : '';
     this.prompt.classList.toggle('show', !!text);
   }
 
@@ -127,8 +140,16 @@ export class Hud {
     this.subtitleTimer = seconds;
   }
 
+  /** Set once on-screen touch controls appear: key names in tips become button names. */
+  touchMode = false;
+
+  private keys(text: string): string {
+    if (!this.touchMode) return text;
+    return TOUCH_WORDS.reduce((t, [k, v]) => t.split(k).join(v), text);
+  }
+
   showTip(text: string, seconds = 6): void {
-    this.tip.textContent = text;
+    this.tip.textContent = this.keys(text);
     this.tip.classList.add('show');
     this.tipTimer = seconds;
   }

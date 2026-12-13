@@ -36,6 +36,10 @@ export class Input {
   private padHeld = new Set<Action>();
   /** true once any pad button has been pressed this session */
   padActive = false;
+  /** actions held by on-screen touch buttons */
+  private touchHeld = new Set<Action>();
+  /** true once an on-screen touch button has been used */
+  touchActive = false;
   private pressedQueue: { action: Action; time: number }[] = [];
   private pressedThisStep = new Set<Action>();
   private stampsThisStep: { action: Action; time: number }[] = [];
@@ -55,7 +59,7 @@ export class Input {
       const action = BINDINGS[e.code];
       if (action) this.held.delete(action);
     });
-    target.addEventListener('blur', () => { this.held.clear(); this.pressedQueue.length = 0; });
+    target.addEventListener('blur', () => { this.held.clear(); this.touchHeld.clear(); this.pressedQueue.length = 0; });
   }
 
   /** Call once at the start of each simulation step. */
@@ -80,7 +84,19 @@ export class Input {
   }
 
   isHeld(a: Action): boolean {
-    return this.held.has(a) || this.padHeld.has(a);
+    return this.held.has(a) || this.padHeld.has(a) || this.touchHeld.has(a);
+  }
+
+  /** On-screen button pressed: same edge and timestamp path as a key. */
+  virtualDown(a: Action): void {
+    this.touchActive = true;
+    if (this.touchHeld.has(a)) return;
+    this.touchHeld.add(a);
+    this.pressedQueue.push({ action: a, time: performance.now() });
+  }
+
+  virtualUp(a: Action): void {
+    this.touchHeld.delete(a);
   }
 
   /** Controller rumble on the pads in use; silently does nothing where unsupported or no pad has been used. */
