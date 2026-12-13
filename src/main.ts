@@ -5,6 +5,7 @@ import { Stage } from './render/stage';
 import { Hud } from './ui/hud';
 import { Game } from './game';
 import { RIBBONBANK } from './content/palettes';
+import { chapterById } from './content/chapters';
 import { sfx } from './audio/sfx';
 
 // audio: fetch now, start on the first press (browsers require a gesture)
@@ -51,9 +52,12 @@ if (import.meta.env.DEV) {
       st.renderer.render(st.scene, c);
     },
     /** Jump to chapter `ch` at x with a fresh save state (dev only). */
-    goto: (ch: string, x: number, unlocks: string[] = []) => {
+    /** Jump to a chapter at x; fights already behind x count as resolved unless `resolved` is given. */
+    goto: (ch: string, x: number, unlocks: string[] = [], resolved?: string[]) => {
       const g = game as unknown as { loadChapter(p: unknown): void; mode: string };
-      g.loadChapter({ version: 1, chapter: ch, spawnX: x, spawnY: 0, hp: 100, maxHp: 100, energy: 6, maxEnergy: 6, unlocks, flags: [], resolved: [], memories: [] });
+      const def = chapterById(ch);
+      const behind = resolved ?? (def?.encounters ?? []).filter((e) => e.triggerX < x - 2).map((e) => e.id);
+      g.loadChapter({ version: 1, chapter: ch, spawnX: x, spawnY: 0, hp: 100, maxHp: 100, energy: 6, maxEnergy: 6, unlocks, flags: [], resolved: behind, memories: [] });
       g.mode = 'explore';
       hud.hideOverlay();
     },
