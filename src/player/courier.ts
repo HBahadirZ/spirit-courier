@@ -197,7 +197,11 @@ export class Courier {
     }
     if (!wasGrounded && this.grounded && fallSpeed > 3) this.landT = Math.min(0.2, 0.08 + fallSpeed * 0.01);
     this.landT = Math.max(0, this.landT - dt);
+    const stepBefore = Math.floor(this.walkPhase);
     this.walkPhase += Math.abs(this.vx) * dt * 2.2;
+    // one leg cycle spans two phase units: tap once per cycle so the rhythm stays a walk, not a drumroll
+    const stepNow = Math.floor(this.walkPhase);
+    if (this.grounded && Math.abs(this.vx) > 1 && stepNow !== stepBefore && stepNow % 2 === 0) sfx.footstep(Math.min(1, Math.abs(this.vx) / 6));
 
     // remember a safe grounded spot for void recovery
     if (this.grounded && r.ground && !r.ground.id?.startsWith('block')) {

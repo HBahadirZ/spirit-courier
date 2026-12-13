@@ -84,6 +84,7 @@ export class Game {
     this.chapter = ch;
     sfx.ambience(THEME_AMBIENCE[ch.theme]);
     sfx.setMusic(THEME_MUSIC[ch.theme]);
+    sfx.surface = ch.theme === 'grove' ? 'moss' : ch.theme === 'crossing' ? 'stone' : 'earth';
     const pal = THEME_PALETTE[ch.theme];
     if (this.level) {
       this.stage.scene.remove(this.level.root, this.level.spiritRoot);

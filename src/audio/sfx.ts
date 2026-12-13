@@ -236,6 +236,38 @@ class SoundEngine {
     this.amb = { name, src, gain, timer };
   }
 
+  private noise: AudioBuffer | null = null;
+  /** Surface the courier walks on: sets the footstep's pitch band. */
+  surface: 'earth' | 'moss' | 'stone' = 'earth';
+
+  /** Soft synthesized footstep: a short band-passed noise tap, varied every step. */
+  footstep(strength = 1): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.sfxBus || ctx.state !== 'running') return;
+    if (!this.noise) {
+      const len = Math.floor(ctx.sampleRate * 0.12);
+      this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = this.noise.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    }
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.playbackRate.value = 0.85 + Math.random() * 0.3;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    const centre = this.surface === 'stone' ? 1900 : this.surface === 'moss' ? 650 : 1000;
+    bp.frequency.value = centre * (0.85 + Math.random() * 0.3);
+    bp.Q.value = 1.1;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.09 * (0.5 + strength * 0.5), t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+    src.connect(bp).connect(g).connect(this.sfxBus);
+    src.start(t);
+    src.stop(t + 0.12);
+  }
+
   /** Tiny synthesized UI tick: no file needed, never late. */
   click(high = false): void {
     const ctx = this.ctx;
