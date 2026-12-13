@@ -71,12 +71,12 @@ export const CHAPTER_3: ChapterDef = {
     },
   ],
   exitX: 95,
+  scenic: [{ fromX: -2, toX: 12, wide: 0.9 }],
+  ending: { triggerX: 80, maraX: 88, gateX: 97, after: 'enc06' },
   exitText: 'Mara steps onto the crossing. You stay, to keep it open for everyone who comes after.',
   story: [
     { atX: 0, id: 'c3.open', text: 'The crossing. Every ribbon on the road ends here.', seconds: 4 },
     { atX: 50, id: 'c3.approach', text: 'Something waits in front of the gate. It has been waiting a long time.', seconds: 4 },
-    { atX: 82, id: 'c3.mara1', text: '"You came all this way." Mara\'s voice, light as ribbon. "I can\'t come back with you."', seconds: 5 },
-    { atX: 87, id: 'c3.mara2', text: '"Then I\'ll guide you the rest of the way. That\'s what couriers do."', seconds: 5 },
   ],
   prompts: [
     { atX: 6.5, untilX: 10.4, id: 'c3.ledge', text: 'Jump the gap · grab the ledge ahead', doneWhen: { flags: ['c3.sealA'] } },

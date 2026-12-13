@@ -1,4 +1,4 @@
-import type { EnemyDef } from './types';
+import type { EncounterEnemyPlacement, EnemyDef } from './types';
 
 // Starting balance from GDD GD-09 (HP/posture) and GD-07 (damage ranges). Not playtested.
 export const ENEMIES: Record<string, EnemyDef> = {
@@ -55,7 +55,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     id: 'hollow_ox',
     name: 'Hollow Ox',
     nature: 'Physical folklore creature',
-    maxHp: 65,
+    maxHp: 115,
     maxPosture: 45,
     multipliers: { physical: 1.25, spiritual: 1.0 },
     postureMultiplier: 1.3,
@@ -65,12 +65,12 @@ export const ENEMIES: Record<string, EnemyDef> = {
     attacks: {
       stomp: {
         id: 'stomp', name: 'Delayed Stomp',
-        strikes: [{ atMs: 1750, hp: 20, posture: 16 }],
+        strikes: [{ atMs: 1750, hp: 22, posture: 18 }],
         recoverMs: 600,
       },
       horn_swing: {
         id: 'horn_swing', name: 'Heavy Double Swing',
-        strikes: [{ atMs: 1100, hp: 13, posture: 10 }, { atMs: 1900, hp: 14, posture: 12 }],
+        strikes: [{ atMs: 1100, hp: 15, posture: 12 }, { atMs: 1900, hp: 16, posture: 13 }],
         recoverMs: 600,
       },
     },
@@ -80,7 +80,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     id: 'bell_sentinel',
     name: 'Bell Sentinel',
     nature: 'Elite corrupted spirit',
-    maxHp: 100,
+    maxHp: 160,
     maxPosture: 55,
     multipliers: { physical: 1.0, spiritual: 1.25 },
     postureMultiplier: 1.25,
@@ -91,17 +91,17 @@ export const ENEMIES: Record<string, EnemyDef> = {
     attacks: {
       toll: {
         id: 'toll', name: 'Delayed Toll',
-        strikes: [{ atMs: 1900, hp: 19, posture: 16 }],
+        strikes: [{ atMs: 1900, hp: 22, posture: 18 }],
         recoverMs: 550,
       },
       peal: {
         id: 'peal', name: 'Threefold Peal',
-        strikes: [{ atMs: 900, hp: 10, posture: 7 }, { atMs: 1300, hp: 10, posture: 7 }, { atMs: 1700, hp: 12, posture: 9 }],
+        strikes: [{ atMs: 900, hp: 12, posture: 8 }, { atMs: 1300, hp: 12, posture: 8 }, { atMs: 1700, hp: 14, posture: 10 }],
         recoverMs: 550,
       },
       chime: {
         id: 'chime', name: 'Chime',
-        strikes: [{ atMs: 950, hp: 14, posture: 10 }],
+        strikes: [{ atMs: 950, hp: 16, posture: 11 }],
         recoverMs: 450,
       },
     },
@@ -111,7 +111,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     id: 'keeper',
     name: 'Keeper of the Crossing',
     nature: 'Corrupted guardian spirit',
-    maxHp: 165,
+    maxHp: 210,
     maxPosture: 70,
     multipliers: { physical: 0.8, spiritual: 1.25 },
     postureMultiplier: 1.2,
@@ -122,33 +122,33 @@ export const ENEMIES: Record<string, EnemyDef> = {
     attacks: {
       lantern: {
         id: 'lantern', name: 'Lantern Strike',
-        strikes: [{ atMs: 1000, hp: 14, posture: 10 }],
+        strikes: [{ atMs: 1000, hp: 15, posture: 12 }],
         recoverMs: 500,
       },
       gate_fall: {
         id: 'gate_fall', name: 'Falling Gate',
-        strikes: [{ atMs: 1850, hp: 19, posture: 15 }],
+        strikes: [{ atMs: 1850, hp: 20, posture: 18 }],
         recoverMs: 600,
       },
       ferry_pole: {
         id: 'ferry_pole', name: 'Ferry Pole',
-        strikes: [{ atMs: 900, hp: 12, posture: 9 }, { atMs: 1350, hp: 12, posture: 9 }],
+        strikes: [{ atMs: 900, hp: 12, posture: 10 }, { atMs: 1350, hp: 12, posture: 10 }],
         recoverMs: 550,
       },
       // phase 2
       crossing_rite: {
         id: 'crossing_rite', name: 'Rite of Crossing',
-        strikes: [{ atMs: 850, hp: 12, posture: 8 }, { atMs: 1200, hp: 12, posture: 8 }, { atMs: 1550, hp: 12, posture: 8 }, { atMs: 2250, hp: 16, posture: 12 }],
+        strikes: [{ atMs: 850, hp: 12, posture: 10 }, { atMs: 1200, hp: 12, posture: 10 }, { atMs: 1550, hp: 12, posture: 10 }, { atMs: 2250, hp: 18, posture: 15 }],
         recoverMs: 650,
       },
       drowned_bell: {
         id: 'drowned_bell', name: 'Drowned Bell',
-        strikes: [{ atMs: 1000, hp: 13, posture: 9 }, { atMs: 1300, hp: 13, posture: 9 }, { atMs: 2000, hp: 18, posture: 14 }],
+        strikes: [{ atMs: 1000, hp: 13, posture: 11 }, { atMs: 1300, hp: 13, posture: 11 }, { atMs: 2000, hp: 19, posture: 16 }],
         recoverMs: 600,
       },
       twin_gates: {
         id: 'twin_gates', name: 'Twin Gates',
-        strikes: [{ atMs: 1700, hp: 16, posture: 12 }, { atMs: 2350, hp: 16, posture: 12 }],
+        strikes: [{ atMs: 1700, hp: 17, posture: 14 }, { atMs: 2350, hp: 17, posture: 14 }],
         recoverMs: 600,
       },
     },
@@ -162,3 +162,10 @@ export const ENEMIES: Record<string, EnemyDef> = {
     ],
   },
 };
+
+/** The enemy as placed in one encounter, with any encounter-specific scaling applied. */
+export function enemyFor(place: EncounterEnemyPlacement): EnemyDef {
+  const def = ENEMIES[place.enemy];
+  if (!place.hpScale || place.hpScale === 1) return def;
+  return { ...def, maxHp: Math.round(def.maxHp * place.hpScale) };
+}

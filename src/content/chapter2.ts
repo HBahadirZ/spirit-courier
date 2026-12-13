@@ -91,8 +91,8 @@ export const CHAPTER_2: ChapterDef = {
     {
       id: 'enc04', inspectX: 93, triggerX: 95, playerStageX: 96,
       enemies: [
-        { enemy: 'reed_warden', x: 101, patrol: [99, 103.5], stageX: 101.5 },
-        { enemy: 'ribbon_wisp', x: 106, patrol: [104, 108], stageX: 105.5 },
+        { enemy: 'reed_warden', x: 101, patrol: [99, 103.5], stageX: 101.5, hpScale: 1.6 },
+        { enemy: 'ribbon_wisp', x: 106, patrol: [104, 108], stageX: 105.5, hpScale: 1.6 },
       ],
       arena: [94, 110], cameraSide: 1,
       tip: 'Two foes. After choosing an action, pick a target with A/D. They strike one after the other.',
@@ -106,6 +106,7 @@ export const CHAPTER_2: ChapterDef = {
     },
   ],
   exitX: 146,
+  scenic: [{ fromX: 77, toX: 86, wide: 0.5 }, { fromX: 139, toX: 155, wide: 0.8 }],
   exitText: 'From the ridge, the crossing rises out of the cloud.',
   next: 'c3',
   story: [

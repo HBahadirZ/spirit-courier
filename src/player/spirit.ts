@@ -51,11 +51,15 @@ export class Spirit {
   }
 
   /** Anchor = the body's feet; spirit starts just above it. */
-  project(bodyX: number, bodyY: number, facing: 1 | -1): void {
+  project(bodyX: number, bodyY: number, facing: 1 | -1, level?: Level): void {
     this.active = true;
     this.anchorX = bodyX;
     this.anchorY = bodyY;
-    this.x = this.prevX = bodyX + facing * 0.2;
+    // sweep the small forward offset so a body pressed against a wall never
+    // spawns its spirit inside (and then out the far side of) that wall
+    let sx = bodyX + facing * 0.2;
+    if (level) sx = moveBody(bodyX, bodyY + 0.6, SPIRIT_W, SPIRIT_H, facing * 0.2, 0, level.spiritSolids()).x;
+    this.x = this.prevX = sx;
     this.y = this.prevY = bodyY + 0.6;
     this.vx = this.vy = 0;
     this.facing = facing;

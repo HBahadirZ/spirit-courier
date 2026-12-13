@@ -70,6 +70,8 @@ export interface EncounterEnemyPlacement {
   patrol: [number, number];
   /** Combat staging position. */
   stageX: number;
+  /** Encounter-specific toughness (e.g. a later rematch of an early enemy). */
+  hpScale?: number;
 }
 
 export interface EncounterDef {
@@ -176,6 +178,10 @@ export interface ChapterDef {
   /** Line shown on the chapter-end card. */
   exitText: string;
   next?: string;
+  /** Authored scenic camera volumes: the exploration shot widens while the courier is inside. */
+  scenic?: { fromX: number; toX: number; wide: number }[];
+  /** Final chapter only: the reunion and farewell sequence replaces the exit. */
+  ending?: { triggerX: number; maraX: number; gateX: number; after: string };
   story: StoryLine[];
   prompts: PromptMarker[];
 }

@@ -74,6 +74,7 @@ export const CHAPTER_1: ChapterDef = {
     },
   ],
   exitX: 97,
+  scenic: [{ fromX: -2, toX: 8, wide: 0.7 }, { fromX: 93, toX: 110, wide: 0.6 }],
   exitText: 'The ribbons climb toward the Veiled Grove.',
   next: 'c2',
   story: [

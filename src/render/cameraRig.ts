@@ -22,6 +22,9 @@ export class CameraRig {
   combatHeight = 2.4;
   side: -1 | 1 = -1;
   reducedMotion = false;
+  /** 0..1: widen the exploration shot for scenic beats and the ending. */
+  wide = 0;
+  private wideNow = 0;
   private shake = 0;
   /** A one-shot pan to show the result of a puzzle action (GD-14 reveal). */
   private reveal: { x: number; y: number; t: number; dur: number } | null = null;
@@ -59,11 +62,15 @@ export class CameraRig {
     this.fx += (tx - this.fx) * (1 - Math.exp(-DAMP_X * damp * frameDt));
     this.fy += (ty - this.fy) * (1 - Math.exp(-DAMP_Y * damp * frameDt));
     this.shake = Math.max(0, this.shake - frameDt * 3);
+    this.wideNow += (this.wide - this.wideNow) * (1 - Math.exp(-1.2 * frameDt));
   }
 
   apply(camera: PerspectiveCamera): void {
-    const ex = new Vector3(this.fx, this.fy + 2.6, 12);
-    const el = new Vector3(this.fx, this.fy + 1.8, 0);
+    const w = this.wideNow;
+    // scenic shots look ahead along the route rather than back at the wall behind
+    const ahead = w * 5;
+    const ex = new Vector3(this.fx + ahead, this.fy + 2.6 + w * 3.5, 12 + w * 14);
+    const el = new Vector3(this.fx + ahead, this.fy + 1.8 + w * 2.5, 0);
     const b = smooth(Math.min(1, Math.max(0, this.combatBlend)));
     if (b > 0) {
       const th = this.side * 0.6;

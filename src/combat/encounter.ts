@@ -9,7 +9,7 @@ import { add, has, type Progress } from '../core/save';
 import type { EnemyActor } from './enemyActor';
 import {
   PLAYER_MAX_POSTURE, PARRY_POSTURE_TO_ATTACKER, canAfford, earnsCounter, hitEnemy, judgePress,
-  advancePhase, nextAttack, settleStagger, spend, strikePlayer, type DefenseKind, type DefenseOutcome,
+  advancePhase, nextAttack, retryFloor, settleStagger, spend, strikePlayer, type DefenseKind, type DefenseOutcome,
   type PlayerCombat, type Windows,
 } from './rules';
 
@@ -667,7 +667,7 @@ export class Encounter {
     hud.hideTip();
     for (const e of this.enemies) e.setRing(null);
     this.go('defeat');
-    hud.showOverlay('The thread slips', 'Try the encounter again from the moment it began, or return to the last sanctuary.', [
+    hud.showOverlay('The thread slips', 'Try again with your strength partly gathered, or return to the last sanctuary.', [
       { label: 'Retry encounter', onClick: () => this.retry() },
       { label: 'Return to sanctuary', onClick: () => { hud.hideOverlay(); this.host.returnToSanctuary(); } },
     ]);
@@ -677,8 +677,10 @@ export class Encounter {
   retry(): void {
     const { hud, courier } = this.host;
     hud.hideOverlay();
+    // a retry never strands a player who arrived nearly spent (GD-07: losing teaches, it doesn't trap)
+    const floor = retryFloor(this.player.maxHp, this.player.maxEnergy);
     Object.assign(this.player, {
-      hp: this.snapshot.hp, energy: this.snapshot.energy, posture: 0,
+      hp: Math.max(this.snapshot.hp, floor.hp), energy: Math.max(this.snapshot.energy, floor.energy), posture: 0,
       staggered: false, guarding: false, heavyCooldown: 0,
     });
     this.enemies.forEach((e) => {

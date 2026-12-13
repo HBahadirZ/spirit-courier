@@ -10,6 +10,8 @@ export class Stage {
 
   /** Pale wash over the physical world while projected; spirit objects draw above it. */
   readonly spiritVeil: Mesh;
+  /** Warm full-screen wash for the ending's dawn (opacity 0 = off). */
+  readonly dawn: Mesh;
 
   constructor(canvas: HTMLCanvasElement, sky: string) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true });
@@ -22,9 +24,23 @@ export class Stage {
     this.spiritVeil.renderOrder = 15;
     this.spiritVeil.visible = false;
     this.camera.add(this.spiritVeil);
+    this.dawn = new Mesh(
+      new PlaneGeometry(4, 4),
+      new MeshBasicMaterial({ color: '#F7D49A', transparent: true, opacity: 0, depthTest: false, depthWrite: false }),
+    );
+    this.dawn.position.set(0, 0, -0.21);
+    this.dawn.renderOrder = 14;
+    this.dawn.visible = false;
+    this.camera.add(this.dawn);
     this.scene.add(this.camera);
     this.resize();
     window.addEventListener('resize', () => this.resize());
+  }
+
+  setDawn(amount: number): void {
+    const m = this.dawn.material as MeshBasicMaterial;
+    m.opacity = Math.max(0, Math.min(1, amount)) * 0.42;
+    this.dawn.visible = amount > 0.001;
   }
 
   setSky(sky: string): void {

@@ -128,3 +128,8 @@ export function nextAttack(e: EnemyCombat): string {
   e.patternIndex++;
   return id;
 }
+
+/** Minimum life and energy a retried encounter starts with. */
+export function retryFloor(maxHp: number, maxEnergy: number): { hp: number; energy: number } {
+  return { hp: Math.round(maxHp * 0.6), energy: Math.ceil(maxEnergy / 2) };
+}

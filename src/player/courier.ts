@@ -65,6 +65,20 @@ export class Courier {
     this.view.add(this.rig.root);
   }
 
+  /** Cutscene walking: move toward `tx` at `speed`, animating the gait. Returns true on arrival. */
+  walkTo(tx: number, speed: number, dt: number): boolean {
+    this.prevX = this.x;
+    this.prevY = this.y;
+    const d = tx - this.x;
+    if (Math.abs(d) < 0.02) { this.vx = 0; return true; }
+    const step = Math.sign(d) * Math.min(Math.abs(d), speed * dt);
+    this.x += step;
+    this.vx = Math.sign(d) * speed;
+    this.facing = d > 0 ? 1 : -1;
+    this.walkPhase += Math.abs(step) * 2.2;
+    return false;
+  }
+
   /** Play a timed animation; `impactMs` is when the strike or cast lands. */
   play(kind: AnimKind, durMs: number, impactMs = durMs * 0.5): void {
     this.anim = { kind, t: 0, dur: durMs / 1000, impact: impactMs / 1000 };

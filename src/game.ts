@@ -6,18 +6,19 @@ import { Effects } from './render/effects';
 import { PuzzleFeedback } from './world/puzzleFeedback';
 import { Backdrop } from './world/backdrop';
 import { Level } from './world/level';
+import { Ending } from './world/ending';
 import { Courier } from './player/courier';
 import { Spirit } from './player/spirit';
 import { EnemyActor } from './combat/enemyActor';
 import { Encounter, type DefensePress } from './combat/encounter';
 import { DEFAULT_WINDOWS, WIDE_WINDOWS, PLAYER_MAX_POSTURE } from './combat/rules';
-import { ENEMIES } from './content/enemies';
+import { enemyFor } from './content/enemies';
 import { chapterById, FIRST_CHAPTER, THEME_PALETTE } from './content/chapters';
 import type { ChapterDef, SwitchDef } from './content/types';
 import { ACTIONS } from './content/actions';
 import { add, clearProgress, cloneProgress, has, loadProgress, newProgress, saveProgress, type Progress } from './core/save';
 
-type Mode = 'title' | 'explore' | 'spirit' | 'combat' | 'memory' | 'card' | 'chapterEnd';
+type Mode = 'title' | 'explore' | 'spirit' | 'combat' | 'memory' | 'card' | 'chapterEnd' | 'ending' | 'credits';
 
 const SETTINGS_KEY = 'spirit-courier.settings';
 interface Settings { wideTiming: boolean; reducedMotion: boolean }
@@ -39,6 +40,7 @@ export class Game {
   private spirit = new Spirit();
   private actors = new Map<string, EnemyActor[]>();
   private encounter: Encounter | null = null;
+  private ending: Ending | null = null;
   private storySeen = new Set<string>();
   private time = 0;
   private settings: Settings;
@@ -77,13 +79,25 @@ export class Game {
     for (const list of this.actors.values()) for (const a of list) this.stage.scene.remove(a.view);
     this.actors.clear();
     this.encounter = null;
+    if (this.ending) {
+      this.stage.scene.remove(this.ending.root);
+      this.ending.dispose();
+      this.ending = null;
+    }
+    if (ch.ending) {
+      this.ending = new Ending(ch.ending, pal.ink);
+      this.ending.setOpen(has(p.resolved, ch.ending.after));
+      this.stage.scene.add(this.ending.root);
+    }
+    this.rig.wide = 0;
+    this.stage.setDawn(0);
 
     this.level = new Level(this.chapter, pal, this.progress);
     this.stage.scene.add(this.level.root, this.level.spiritRoot);
     this.puzzles = new PuzzleFeedback(this.level, this.effects, this.rig, this.hud);
     for (const enc of this.chapter.encounters) {
       if (has(p.resolved, enc.id)) continue;
-      const list = enc.enemies.map((pl) => new EnemyActor(ENEMIES[pl.enemy], pl, pal.ink));
+      const list = enc.enemies.map((pl) => new EnemyActor(enemyFor(pl), pl, pal.ink));
       list.forEach((a) => {
         a.inspected = has(p.flags, `inspect.${enc.id}`);
         this.stage.scene.add(a.view);
@@ -148,12 +162,21 @@ export class Game {
     this.input.flush();
     if (!on) { this.hud.hideOverlay(); return; }
     const s = this.settings;
+    const canHint = this.mode === 'explore' || this.mode === 'spirit';
     this.hud.showOverlay('Paused', '', [
       { label: 'Resume', onClick: () => this.setPaused(false) },
+      ...(canHint ? [{ label: 'Hint', onClick: () => this.askHint() }] : []),
       { label: `Timing windows: ${s.wideTiming ? 'Wide' : 'Standard'}`, onClick: () => { s.wideTiming = !s.wideTiming; saveSettings(s); this.setPaused(true); } },
       { label: `Camera shake: ${s.reducedMotion ? 'Off' : 'On'}`, onClick: () => { s.reducedMotion = !s.reducedMotion; this.rig.reducedMotion = s.reducedMotion; saveSettings(s); this.setPaused(true); } },
       { label: 'Restart from sanctuary', onClick: () => { this.paused = false; this.hud.hideOverlay(); this.returnToSanctuary(); } },
     ]);
+  }
+
+  private askHint(): void {
+    this.setPaused(false);
+    if (!this.puzzles.requestHint(this.courier.x)) {
+      this.hud.showTip('Nothing here needs solving. Follow the ribbons onward — east, toward the light.', 6);
+    }
   }
 
   // --------------------------------------------------------------- update
@@ -178,6 +201,7 @@ export class Game {
       case 'card':
         if (this.input.wasPressed('interact') || this.input.wasPressed('confirm')) this.closeCard();
         break;
+      case 'ending': this.updateEnding(dt); break;
       default: break;
     }
   }
@@ -248,7 +272,52 @@ export class Game {
     this.hud.setPrompt(prompt);
     this.hud.setResources(p.hp, p.maxHp, p.energy, p.maxEnergy, 0, PLAYER_MAX_POSTURE);
 
+    const zone = this.chapter.scenic?.find((z) => c.x >= z.fromX && c.x < z.toX);
+    this.rig.wide = zone && !this.encounter ? zone.wide : 0;
+    const end = this.chapter.ending;
+    if (end && this.ending && has(p.resolved, end.after) && c.x >= end.triggerX && c.grounded) {
+      this.startEnding();
+      return;
+    }
     if (c.x >= this.chapter.exitX) this.chapterEnd();
+  }
+
+  // --------------------------------------------------------------- ending
+
+  private startEnding(): void {
+    this.mode = 'ending';
+    this.hud.setPrompt(null);
+    this.hud.setResources(this.progress.hp, this.progress.maxHp, this.progress.energy, this.progress.maxEnergy, 0, PLAYER_MAX_POSTURE);
+    this.courier.freeze();
+    this.input.flush();
+    this.ending!.start();
+    // the journey is complete: a later Continue lands back at the last sanctuary, so keep the save as is
+  }
+
+  private updateEnding(dt: number): void {
+    const done = this.ending!.update(dt, { courier: this.courier, rig: this.rig, effects: this.effects, stage: this.stage, hud: this.hud });
+    this.level.update(dt, this.courier.box);
+    if (done) this.showCredits();
+  }
+
+  private showCredits(): void {
+    this.mode = 'credits';
+    const p = this.progress;
+    let found = 0;
+    let total = 0;
+    for (const id of ['c1', 'c2', 'c3']) {
+      const ch = chapterById(id);
+      total += ch.memories.length;
+      found += ch.memories.filter((m) => has(p.memories, m.id)).length;
+    }
+    this.hud.showOverlay('Spirit Courier', [
+      'Mara crossed at dawn. The ribbons stay tied along the river for whoever walks it next.',
+      `Memories gathered: ${found} of ${total}.`,
+      'Made in five days for OpenGame Jam #1.',
+      'Thank you for playing.',
+    ].join('\n'), [
+      { label: 'Play again', onClick: () => this.begin(true) },
+    ], 'title credits');
   }
 
   private patrol(dt: number): void {
@@ -258,7 +327,7 @@ export class Game {
   private enterSpirit(): void {
     const c = this.courier;
     c.freeze();
-    this.spirit.project(c.x, c.y, c.facing);
+    this.spirit.project(c.x, c.y, c.facing, this.level);
     this.setSpiritView(true);
     this.mode = 'spirit';
     this.hud.setMode('SPIRIT · Q to return');
@@ -434,6 +503,7 @@ export class Game {
       returnToSanctuary: () => this.returnToSanctuary(),
     });
     this.mode = 'combat';
+    this.rig.wide = 0;
     this.hud.setPrompt(null);
     this.input.flush();
     this.encounter.start(simMs);
@@ -458,6 +528,7 @@ export class Game {
       for (const a of this.actors.get(id) ?? []) this.stage.scene.remove(a.view);
       this.actors.delete(id);
       this.encounter = null;
+      if (this.ending && this.chapter.ending?.after === id && has(this.progress.resolved, id)) this.ending.setOpen(true);
       this.mode = 'explore';
       this.input.flush();
     }
@@ -472,6 +543,7 @@ export class Game {
     this.courier.syncView(alpha, t, frameDt);
     if (this.spirit.active) this.spirit.syncView(alpha, t);
     for (const list of this.actors.values()) for (const a of list) a.syncView(alpha, t);
+    this.ending?.sync(t);
     const target = this.mode === 'spirit'
       ? { x: this.spirit.x, y: this.spirit.y, facing: 0 }
       : { x: this.courier.x, y: this.courier.y, facing: this.courier.facing };

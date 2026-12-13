@@ -99,4 +99,20 @@ export class PuzzleFeedback {
       }
     }
   }
+
+  /**
+   * Player-requested hint (pause menu). Escalates the zone the courier is in:
+   * first the nudge, then the direct hint. Returns false when no puzzle is here.
+   */
+  requestHint(x: number): boolean {
+    const z = this.zones.find((zz) => !zz.cleared && x >= zz.def.minX && x <= zz.def.maxX && !this.level.holds(zz.def.solved));
+    if (!z) return false;
+    z.level = z.level === 0 ? 1 : 2;
+    z.idle = Math.max(z.idle, z.level === 1 ? NUDGE_S : DIRECT_S);
+    z.pulseT = 0;
+    this.hud.showTip(z.level === 1 ? z.def.nudge : z.def.direct, 9);
+    const f = z.def.focus;
+    this.fx.pulse(f.x, f.y, f.spirit ? SPIRIT : GOLD, 1.8, 0.8);
+    return true;
+  }
 }
