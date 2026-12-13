@@ -5,6 +5,13 @@ import { Stage } from './render/stage';
 import { Hud } from './ui/hud';
 import { Game } from './game';
 import { RIBBONBANK } from './content/palettes';
+import { sfx } from './audio/sfx';
+
+// audio: fetch now, start on the first press (browsers require a gesture)
+sfx.preload(import.meta.env.BASE_URL);
+for (const ev of ['pointerdown', 'keydown', 'touchstart'] as const) {
+  window.addEventListener(ev, () => sfx.unlock(), { capture: true });
+}
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const stage = new Stage(canvas, RIBBONBANK.sky);

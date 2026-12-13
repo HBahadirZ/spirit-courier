@@ -1,4 +1,5 @@
 import { Group } from 'three';
+import { sfx } from '../audio/sfx';
 import { Drawing, disposeGroup } from '../render/drawing';
 import { shade } from '../render/color';
 import { slab, glyph, circlePts } from '../render/shapes';
@@ -200,6 +201,7 @@ export class Level {
         add(this.progress.flags, d.flag); // passed through: stays open, no backtrack trap
       }
       const wantOpen = this.flag(d.flag) || this.holds(d.opens);
+      const was = g.open;
       if (wantOpen) {
         g.open = Math.min(1, g.open + dt * 1.4);
       } else {
@@ -207,6 +209,9 @@ export class Level {
         const trial: AABB = { ...g.solid, minY: next * d.height, maxY: next * d.height + d.height };
         if (!overlaps(trial, body)) g.open = next;
       }
+      // sound on the first frame of travel, either way
+      if (was === 0 && g.open > 0) sfx.play('gate');
+      else if (was === 1 && g.open < 1) sfx.play('gate', { rate: 0.85, vol: 0.7 });
       g.solid.minY = g.open * d.height;
       g.solid.maxY = g.solid.minY + d.height;
     }

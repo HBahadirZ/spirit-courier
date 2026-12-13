@@ -14,14 +14,16 @@ import { Encounter, type DefensePress } from './combat/encounter';
 import { DEFAULT_WINDOWS, WIDE_WINDOWS, PLAYER_MAX_POSTURE } from './combat/rules';
 import { enemyFor } from './content/enemies';
 import { chapterById, FIRST_CHAPTER, THEME_PALETTE } from './content/chapters';
-import type { ChapterDef, SwitchDef } from './content/types';
+import type { ChapterDef, SwitchDef, ThemeId } from './content/types';
 import { ACTIONS } from './content/actions';
+import { sfx, type AmbienceName } from './audio/sfx';
 import { add, clearProgress, cloneProgress, has, loadProgress, newProgress, saveProgress, type Progress } from './core/save';
 
 type Mode = 'title' | 'explore' | 'spirit' | 'combat' | 'memory' | 'card' | 'chapterEnd' | 'ending' | 'credits';
 
 const SETTINGS_KEY = 'spirit-courier.settings';
-interface Settings { wideTiming: boolean; reducedMotion: boolean }
+interface Settings { wideTiming: boolean; reducedMotion: boolean; volume: number; muted: boolean }
+const THEME_AMBIENCE: Record<ThemeId, AmbienceName> = { ribbonbank: 'amb_river', grove: 'amb_grove', crossing: 'amb_heights' };
 
 const INSPECT_RANGE = 3;
 const INTERACT_RANGE = 1.4;
@@ -29,6 +31,8 @@ const INTERACT_RANGE = 1.4;
 export class Game {
   private mode: Mode = 'title';
   private paused = false;
+  /** seconds the skip key has been held during the ending */
+  private skipHold = 0;
   private rig = new CameraRig();
   private effects = new Effects();
   private backdrop: Backdrop;
@@ -51,6 +55,8 @@ export class Game {
     stage.scene.add(this.backdrop.root, this.courier.view, this.spirit.view, this.spirit.tetherLine, this.effects.root);
     this.settings = loadSettings();
     this.rig.reducedMotion = this.settings.reducedMotion;
+    sfx.setVolume(this.settings.volume);
+    sfx.setMuted(this.settings.muted);
     this.progress = loadProgress() ?? newProgress(FIRST_CHAPTER, chapterById(FIRST_CHAPTER).spawnX);
     this.loadChapter(cloneProgress(this.progress));
     this.showTitle();
@@ -71,6 +77,7 @@ export class Game {
     }
     this.stage.setSky(THEME_PALETTE[ch.theme].sky);
     this.chapter = ch;
+    sfx.ambience(THEME_AMBIENCE[ch.theme]);
     const pal = THEME_PALETTE[ch.theme];
     if (this.level) {
       this.stage.scene.remove(this.level.root, this.level.spiritRoot);
@@ -160,6 +167,7 @@ export class Game {
   private setPaused(on: boolean): void {
     this.paused = on;
     this.input.flush();
+    sfx.setPaused(on);
     if (!on) { this.hud.hideOverlay(); return; }
     const s = this.settings;
     const canHint = this.mode === 'explore' || this.mode === 'spirit';
@@ -168,8 +176,22 @@ export class Game {
       ...(canHint ? [{ label: 'Hint', onClick: () => this.askHint() }] : []),
       { label: `Timing windows: ${s.wideTiming ? 'Wide' : 'Standard'}`, onClick: () => { s.wideTiming = !s.wideTiming; saveSettings(s); this.setPaused(true); } },
       { label: `Camera shake: ${s.reducedMotion ? 'Off' : 'On'}`, onClick: () => { s.reducedMotion = !s.reducedMotion; this.rig.reducedMotion = s.reducedMotion; saveSettings(s); this.setPaused(true); } },
+      { label: `Volume: ${s.muted ? 'Muted' : `${Math.round(s.volume * 100)}%`}`, onClick: () => this.cycleVolume() },
       { label: 'Restart from sanctuary', onClick: () => { this.paused = false; this.hud.hideOverlay(); this.returnToSanctuary(); } },
     ]);
+  }
+
+  /** Volume steps 100 → 80 → 60 → 40 → 20 → muted → 100. */
+  private cycleVolume(): void {
+    const s = this.settings;
+    if (s.muted) { s.muted = false; s.volume = 1; }
+    else if (s.volume <= 0.21) s.muted = true;
+    else s.volume = Math.round((s.volume - 0.2) * 10) / 10;
+    sfx.setVolume(s.volume);
+    sfx.setMuted(s.muted);
+    saveSettings(s);
+    this.setPaused(true);
+    sfx.click(true);
   }
 
   private askHint(): void {
@@ -291,16 +313,26 @@ export class Game {
     this.courier.freeze();
     this.input.flush();
     this.ending!.start();
+    this.skipHold = 0;
+    this.hud.showTip('Hold E to skip the ending', 4);
     // the journey is complete: a later Continue lands back at the last sanctuary, so keep the save as is
   }
 
   private updateEnding(dt: number): void {
+    // hold (not tap) so a stray press left over from walking in never skips it
+    this.skipHold = this.input.isHeld('interact') || this.input.isHeld('confirm') ? this.skipHold + dt : 0;
+    if (this.skipHold > 0.8) {
+      this.hud.hideTip();
+      this.showCredits();
+      return;
+    }
     const done = this.ending!.update(dt, { courier: this.courier, rig: this.rig, effects: this.effects, stage: this.stage, hud: this.hud });
     this.level.update(dt, this.courier.box);
     if (done) this.showCredits();
   }
 
   private showCredits(): void {
+    sfx.play('purify', { rate: 0.8 });
     this.mode = 'credits';
     const p = this.progress;
     let found = 0;
@@ -328,6 +360,7 @@ export class Game {
     const c = this.courier;
     c.freeze();
     this.spirit.project(c.x, c.y, c.facing, this.level);
+    sfx.play('spirit_out');
     this.setSpiritView(true);
     this.mode = 'spirit';
     this.hud.setMode('SPIRIT · Q to return');
@@ -336,6 +369,7 @@ export class Game {
 
   private leaveSpirit(): void {
     this.spirit.release();
+    sfx.play('spirit_in');
     this.setSpiritView(false);
     this.mode = 'explore';
     this.hud.setMode('');
@@ -402,6 +436,8 @@ export class Game {
     p.spawnX = x;
     p.spawnY = 0;
     this.level.markSanctuaryUsed(id);
+    sfx.play('rest');
+    sfx.duck(2);
     const ok = saveProgress(p);
     this.hud.say(ok ? 'Rested. Life and spirit restored — progress saved.' : 'Rested. (Saving is unavailable in this browser.)', 3.5);
   }
@@ -410,6 +446,7 @@ export class Game {
     const m = this.chapter.memories.find((x) => x.id === id)!;
     add(this.progress.memories, id);
     this.mode = 'memory';
+    sfx.play('memory');
     this.hud.setPrompt(null);
     this.hud.showOverlay(m.title, m.text, [{ label: 'Continue', onClick: () => this.closeMemory() }], 'memory');
   }
@@ -422,6 +459,7 @@ export class Game {
 
   private activateSwitch(sw: SwitchDef): void {
     this.level.activateFlag(sw.flag);
+    sfx.play('anchor');
     this.level.setSpiritView(true);
     this.rig.addShake(0.4);
     this.hud.say(sw.line, 4);
@@ -558,9 +596,10 @@ export class Game {
 function loadSettings(): Settings {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<Settings>;
-    return { wideTiming: !!s.wideTiming, reducedMotion: !!s.reducedMotion };
+    const volume = typeof s.volume === 'number' && s.volume >= 0 && s.volume <= 1 ? s.volume : 0.8;
+    return { wideTiming: !!s.wideTiming, reducedMotion: !!s.reducedMotion, volume, muted: !!s.muted };
   } catch {
-    return { wideTiming: false, reducedMotion: false };
+    return { wideTiming: false, reducedMotion: false, volume: 0.8, muted: false };
   }
 }
 

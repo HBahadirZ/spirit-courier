@@ -1,3 +1,4 @@
+import { sfx } from '../audio/sfx';
 /** DOM HUD: resources, prompts, subtitles, feedback, combat menu, overlays. */
 
 export interface MenuItem {
@@ -194,7 +195,7 @@ export class Hud {
       const btn = el('button', '', row);
       btn.type = 'button';
       btn.textContent = b.label;
-      btn.addEventListener('click', (e) => { e.preventDefault(); b.onClick(); });
+      btn.addEventListener('click', (e) => { e.preventDefault(); sfx.click(true); b.onClick(); });
       if (i === 0) setTimeout(() => btn.focus(), 0);
     });
   }

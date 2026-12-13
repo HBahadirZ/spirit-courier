@@ -1,4 +1,5 @@
 import { ACTIONS, COUNTER, SPIRIT_TECHNIQUES } from '../content/actions';
+import { sfx } from '../audio/sfx';
 import type { EncounterDef, EnemyAttackDef, PlayerActionDef, PlayerActionId } from '../content/types';
 import type { Courier } from '../player/courier';
 import type { CameraRig } from '../render/cameraRig';
@@ -38,6 +39,8 @@ interface StrikeState {
   attempt: DefensePress | null;
   outcome: DefenseOutcome | null;
   applied: boolean;
+  /** the warning chime has sounded for this strike */
+  rang: boolean;
 }
 
 const ENTER_MS = 1100;
@@ -299,8 +302,8 @@ export class Encounter {
 
   private updateMenu(input: Input): void {
     const n = this.items.length;
-    if (input.wasPressed('up')) { this.cursor = (this.cursor + n - 1) % n; this.showMenu(); }
-    if (input.wasPressed('down')) { this.cursor = (this.cursor + 1) % n; this.showMenu(); }
+    if (input.wasPressed('up')) { this.cursor = (this.cursor + n - 1) % n; this.showMenu(); sfx.click(); }
+    if (input.wasPressed('down')) { this.cursor = (this.cursor + 1) % n; this.showMenu(); sfx.click(); }
     if (input.wasPressed('interact') || input.wasPressed('confirm')) this.confirmMenu();
     else if ((input.wasPressed('project') || input.wasPressed('back')) && this.menuLevel === 'spirit') {
       this.menuLevel = 'root';
@@ -310,6 +313,7 @@ export class Encounter {
   }
 
   private confirmMenu(): void {
+    sfx.click(true);
     const sel = this.items[this.cursor];
     if (!sel || !sel.item.enabled) return;
     if (sel.id === 'spirit') {
@@ -356,7 +360,10 @@ export class Encounter {
     this.host.courier.play(kind, a.durationMs, first);
     this.actStrike = 0;
     this.actBolt = 0;
+    if (a.id === 'guard') sfx.play('dodge', { rate: 0.7, vol: 0.6 });
     if (a.id === 'passage_of_souls') {
+      sfx.play('passage');
+      sfx.duck(2.5);
       this.host.hud.say('Every ribbon on the road answers at once.', 2.2);
       this.host.effects.pulse(this.host.courier.x, this.host.courier.y + 1.2, GOLD, 3.5, 1.2);
     }
@@ -382,6 +389,7 @@ export class Encounter {
       const travel = a.id === 'passage_of_souls' ? 420 : 200;
       while (this.actBolt < a.strikes.length && t >= a.strikes[this.actBolt].atMs - travel) {
         this.actBolt++;
+        if (a.id !== 'passage_of_souls') sfx.play('bolt', { vary: 2, vol: a.id === 'spirit_barrage' ? 0.7 : 1 });
         const fx = this.host.effects;
         const sx = courier.x + 0.7, sy = courier.y + 2.0;
         const tx = target.x - 0.3, ty = target.centreY;
@@ -397,6 +405,10 @@ export class Encounter {
         target.hitFlash();
         target.pose.flinch = 1;
         const big = a.id === 'heavy' || a.id === 'passage_of_souls';
+        if (a.id === 'soul_fracture') sfx.play('stagger', { rate: 1.15 });
+        else if (a.id === 'heavy') sfx.play('heavy', { vary: 1 });
+        else if (a.spirit) sfx.play('hit', { rate: 1.3, vol: 0.6, vary: 2 });
+        else sfx.play('hit', { vary: 2 });
         this.host.rig.addShake(big ? 1 : 0.4);
         this.hitstop(big ? STOP.heavy : STOP.hit);
         const fx = this.host.effects;
@@ -422,6 +434,7 @@ export class Encounter {
         const mult = target.def.multipliers[a.damageType];
         this.popAt(target.x, target.centreY + 0.6, `${dealt.hp}${mult > 1 ? ' !' : mult < 1 ? ' ·resisted' : ''}`, 'dmg');
         if (!target.alive) {
+          sfx.play('purify', { delay: 0.12 });
           target.startPurify();
           this.host.effects.pulse(target.x, target.centreY, GOLD, 2.8, 1.2);
           this.host.effects.burst(target.x, target.centreY, GOLD, 18, 3, 0, 0.16);
@@ -436,7 +449,7 @@ export class Encounter {
       courier.poseOffset.lean = 0;
       if (a.id !== 'guard') courier.clearAnim();
       for (const e of this.enemies) {
-        if (e.alive && settleStagger(e.combat, e.def.maxPosture)) this.popAt(e.x, e.centreY + 1, 'Staggered!', 'parry');
+        if (e.alive && settleStagger(e.combat, e.def.maxPosture)) this.staggerPop(e);
       }
       this.beginEnemyPhase();
     }
@@ -453,6 +466,8 @@ export class Encounter {
         this.transitionIdx = i;
         e.setRing(null);
         this.host.hud.say(next.line, TRANSITION_MS / 1000 + 1.5);
+        sfx.play('phase');
+        sfx.duck(3);
         this.host.rig.addShake(0.7);
         this.host.effects.pulse(e.x, e.centreY, '#9FE3EA', 4, 1.2);
         this.host.effects.burst(e.x, e.centreY, '#302E34', 24, 6, 0, 0.2);
@@ -492,7 +507,7 @@ export class Encounter {
     this.strikes = this.attack.strikes.map((s, i, arr) => {
       const marker = this.attackAt + s.atMs;
       const prev = i === 0 ? this.attackAt + 200 : this.attackAt + arr[i - 1].atMs + w.dodgeMs;
-      return { markerMs: marker, zoneStart: prev, zoneEnd: marker + w.dodgeMs, attempt: null, outcome: null, applied: false };
+      return { markerMs: marker, zoneStart: prev, zoneEnd: marker + w.dodgeMs, attempt: null, outcome: null, applied: false, rang: false };
     });
     this.popAt(e.x, e.centreY + 1.2, this.attack.name, 'info');
   }
@@ -519,6 +534,10 @@ export class Encounter {
     if (pending) {
       const toImpact = pending.markerMs - this.now;
       e.setRing(toImpact <= RING_LEAD_MS ? 1 - toImpact / RING_LEAD_MS : null);
+      if (toImpact <= RING_LEAD_MS && !pending.rang) {
+        pending.rang = true;
+        sfx.play('telegraph', { rate: e.def.phases?.length ? 0.8 : 1 });
+      }
       const wind = toImpact < 550 ? 1 - toImpact / 550 : 0;
       e.pose.lean = -0.3 * wind;
       e.pose.arm = -2.0 * ease(wind * 1.4);
@@ -551,6 +570,7 @@ export class Encounter {
         e.combat.posture = Math.min(e.def.maxPosture, e.combat.posture + PARRY_POSTURE_TO_ATTACKER);
         this.popOnCourier(r.energyGain ? 'PARRY  +1 ◆' : 'PARRY', 'parry');
         courier.play('parry', 260);
+        sfx.play('parry', { vary: 1 });
         fx.burst(cx + 0.3, cy, GOLD, 14, 6, 0.5, 0.18);
         fx.pulse(cx + 0.3, cy, GOLD, 1.4, 0.35);
         this.hitstop(STOP.parry);
@@ -562,11 +582,13 @@ export class Encounter {
       } else if (outcome === 'dodge') {
         this.popOnCourier('DODGE', 'dodge');
         courier.play('dodge', 320);
+        sfx.play('dodge', { vary: 2 });
         courier.poseOffset.x = -0.9;
         fx.burst(courier.x, courier.y + 0.1, '#A89878', 6, 2.5, -1, 0.14);
       } else {
         this.popOnCourier(`-${r.hpLoss}${this.player.guarding ? ' (guarded)' : ''}`, 'hurt');
         if (!this.player.guarding) courier.play('hit', 380);
+        sfx.play('hurt', { vol: this.player.guarding ? 0.6 : 1, rate: this.player.guarding ? 1.2 : 1, vary: 1 });
         fx.burst(cx, cy, this.player.guarding ? INK : BLOOD, this.player.guarding ? 6 : 10, 4.5, -1, 0.18);
         this.hitstop(STOP.hurt);
         this.host.rig.addShake(0.8);
@@ -590,7 +612,7 @@ export class Encounter {
         this.popOnCourier('COUNTER', 'parry');
         return;
       }
-      if (settleStagger(e.combat, e.def.maxPosture)) this.popAt(e.x, e.centreY + 1, 'Staggered!', 'parry');
+      if (settleStagger(e.combat, e.def.maxPosture)) this.staggerPop(e);
       this.nextEnemy();
     }
   }
@@ -608,10 +630,12 @@ export class Encounter {
       target.pose.flinch = 1;
       this.host.rig.addShake(1);
       this.hitstop(STOP.counter);
+      sfx.play('heavy', { rate: 1.1 });
       this.host.effects.burst(target.x - 0.3, target.centreY, GOLD, 16, 6.5, 1);
       this.host.effects.slash(target.x - 0.5, target.centreY + 0.1, 1, GOLD, 1.7, -0.5);
       this.popAt(target.x, target.centreY + 0.6, `${d.hp}`, 'dmg');
       if (!target.alive) {
+        sfx.play('purify', { delay: 0.12 });
         target.startPurify();
         this.host.effects.pulse(target.x, target.centreY, GOLD, 2.8, 1.2);
         this.host.effects.burst(target.x, target.centreY, GOLD, 18, 3, 0, 0.16);
@@ -620,7 +644,7 @@ export class Encounter {
     }
     if (t >= 700) {
       courier.poseOffset.x = 0;
-      if (target.alive && settleStagger(target.combat, target.def.maxPosture)) this.popAt(target.x, target.centreY + 1, 'Staggered!', 'parry');
+      if (target.alive && settleStagger(target.combat, target.def.maxPosture)) this.staggerPop(target);
       this.go('enemy');
       this.nextEnemy();
     }
@@ -629,12 +653,18 @@ export class Encounter {
   private endEnemyPhase(): void {
     if (settleStagger(this.player, PLAYER_MAX_POSTURE)) {
       this.popOnCourier('Posture broken!', 'hurt');
+      sfx.play('stagger', { rate: 0.8 });
       this.host.courier.play('stagger', 1000);
     }
     this.beginPlayerTurn();
   }
 
   // ------------------------------------------------------------ resolution
+
+  private staggerPop(e: EnemyActor): void {
+    this.popAt(e.x, e.centreY + 1, 'Staggered!', 'parry');
+    sfx.play('stagger');
+  }
 
   private victory(): void {
     const { courier, hud } = this.host;
@@ -667,6 +697,8 @@ export class Encounter {
     hud.hideTip();
     for (const e of this.enemies) e.setRing(null);
     this.go('defeat');
+    sfx.play('defeat');
+    sfx.duck(4, 0.2);
     hud.showOverlay('The thread slips', 'Try again with your strength partly gathered, or return to the last sanctuary.', [
       { label: 'Retry encounter', onClick: () => this.retry() },
       { label: 'Return to sanctuary', onClick: () => { hud.hideOverlay(); this.host.returnToSanctuary(); } },

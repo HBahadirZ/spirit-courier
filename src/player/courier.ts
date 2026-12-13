@@ -1,4 +1,5 @@
 import { Group } from 'three';
+import { sfx } from '../audio/sfx';
 import { CourierRig, NEUTRAL, type Pose } from './rig';
 import { moveBody, bodyBox, type AABB } from '../world/collision';
 import type { Input } from '../core/input';
@@ -56,6 +57,7 @@ export class Courier {
   private safe = { x: 0, y: 0 };
   private safeTimer = 0;
   private walkPhase = 0;
+  private pushSoundT = 0;
   /** Set while combat or cinematics drive the courier directly. */
   scripted = false;
   /** Extra visual offset used by combat lunges/dodges. */
@@ -133,6 +135,8 @@ export class Courier {
       } else {
         const id = this.pushing;
         const want = ax * PUSH_SPEED * dt;
+        this.pushSoundT = want !== 0 ? this.pushSoundT - dt : 0;
+        if (want !== 0 && this.pushSoundT <= 0) { sfx.play('push', { vary: 1.5 }); this.pushSoundT = 0.9; }
         if (want !== 0) {
           const towardBlock = Math.sign(want) === Math.sign(level.blockX(id) - this.x);
           if (towardBlock) {
@@ -173,12 +177,17 @@ export class Courier {
     if (!input.isHeld('jump') && this.vy > 0) this.vy *= Math.pow(JUMP_CUT, dt * 10);
 
     this.vy += GRAVITY * dt;
+    const wasGrounded = this.grounded;
+    const fallSpeed = -this.vy;
     const r = moveBody(this.x, this.y, BODY_W, BODY_H, this.vx * dt, this.vy * dt, solids);
     if (r.hitX) this.vx = 0;
     this.x = r.x;
     this.y = r.y;
     if (r.hitY) this.vy = 0;
     this.grounded = r.ground !== null;
+    if (!wasGrounded && this.grounded && fallSpeed > 6) {
+      sfx.play('land', { vol: Math.min(1, 0.4 + (fallSpeed - 6) / 10), vary: 1.5 });
+    }
     this.walkPhase += Math.abs(this.vx) * dt * 2.2;
 
     // remember a safe grounded spot for void recovery
