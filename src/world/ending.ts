@@ -90,7 +90,7 @@ export class Ending {
     this.root.add(this.gateGlow);
 
     this.mara = new CourierRig(
-      { cloak: '#E9DDB8', skin: '#F6EBDA', ribbon: '#B65D4C', ink: '#4FA9C4', staff: '#4FA9C4', glow: GOLD, trousers: '#C99A7A', hair: '#3A3440', boots: '#B98E6E', trim: '#C99A7A' },
+      { cloak: '#E9DDB8', skin: '#F6EBDA', ribbon: '#B65D4C', ink: '#4FA9C4', staff: '#4FA9C4', glow: GOLD, trousers: '#C99A7A', hair: '#3A3440', boots: '#B98E6E', trim: '#C99A7A', belt: '#B65D4C', wrap: '#E9DDB8' },
       { hat: false, staff: false, hair: 'tied', longCoat: true, double: true },
     );
     this.mara.root.scale.setScalar(0.94);

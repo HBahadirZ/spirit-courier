@@ -35,7 +35,7 @@ export class Spirit {
   facing: 1 | -1 = 1;
 
   constructor() {
-    const rig = new CourierRig({ cloak: SPIRIT_COLOR, skin: '#E8FBFF', ribbon: SOUL_GOLD, ink: SPIRIT_INK, staff: SPIRIT_INK, glow: SOUL_GOLD, trousers: SPIRIT_COLOR, hair: SPIRIT_INK, boots: SPIRIT_COLOR, trim: '#F4FDFF' }, { double: true });
+    const rig = new CourierRig({ cloak: SPIRIT_COLOR, skin: '#E8FBFF', ribbon: SOUL_GOLD, ink: SPIRIT_INK, staff: SPIRIT_INK, glow: SOUL_GOLD, trousers: SPIRIT_COLOR, hair: SPIRIT_INK, boots: SPIRIT_COLOR, trim: '#F4FDFF', cape: SPIRIT_COLOR, wrap: '#F4FDFF', belt: SPIRIT_INK, stone: '#F4FDFF' }, { double: true });
     rig.apply({ ...NEUTRAL, arm: 0.6, offArm: 0.6, legFront: 0.45, legBack: -0.1, lean: 0.12, glow: 0.4, hem: 0.45 }, 1);
     this.figure = rig.root;
     this.figure.scale.setScalar(0.75);
