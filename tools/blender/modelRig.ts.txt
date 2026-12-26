@@ -1,0 +1,335 @@
+import {
+  BackSide,
+  Bone,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  Quaternion,
+  SkinnedMesh,
+  Vector3,
+  type Material,
+  type Texture,
+} from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { CourierRig, NEUTRAL, type Pose, type RigColors, type RigOptions } from './rig';
+import { Drawing } from '../render/drawing';
+import { circlePts } from '../render/shapes';
+import { ghostify, setOpacity } from '../render/ghost';
+
+/**
+ * The generated courier (tools/blender/build_courier.py): a skinned model
+ * posed in code from the same `Pose` the drawn rig used, so every existing
+ * exploration and combat animation drives it unchanged. Shading is unlit in
+ * three bands by normal; the ink line is an inverted hull grown after skinning.
+ * Until the files load (or if they fail) the drawn rig stands in.
+ */
+
+interface Assets { body: Object3D; staff: Object3D }
+
+let assets: Promise<Assets> | null = null;
+
+/** Start loading the courier files; safe to call more than once. */
+export function loadCourierAssets(base: string): Promise<Assets> {
+  if (!assets) {
+    const loader = new GLTFLoader();
+    assets = Promise.all([
+      loader.loadAsync(`${base}models/courier.glb`),
+      loader.loadAsync(`${base}models/staff.glb`),
+    ]).then(([b, s]) => ({ body: b.scene, staff: s.scene }));
+    assets.catch((e) => console.warn('Courier model failed to load; using the drawn rig.', e));
+  }
+  return assets;
+}
+
+const LIGHT = '0.35, 0.8, 0.55';
+const OUTLINE = 0.014;
+const YAW = -0.34;
+/** Grip sits half-way along the hand bone. */
+const STAFF_TOP = 0.84;
+
+/** Unlit fill in three hand-picked steps: light tops, mid fronts, dark undersides. */
+export function bandedMaterial(opts: { map?: Texture | null; color?: string }): MeshBasicMaterial {
+  const m = new MeshBasicMaterial({ map: opts.map ?? null, color: opts.color ?? '#ffffff' });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBandN;')
+      .replace('#include <fog_vertex>', '#include <fog_vertex>\n#if defined( USE_SKINNING ) || defined( USE_ENVMAP )\nvBandN = normalize( transformedNormal );\n#else\nvBandN = normalize( normalMatrix * normal );\n#endif');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBandN;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+{ float k = dot( normalize( vBandN ), normalize( vec3( ${LIGHT} ) ) );
+  diffuseColor.rgb *= k > 0.6 ? 1.1 : ( k > -0.05 ? 1.0 : 0.76 ); }`);
+  };
+  m.customProgramCacheKey = () => 'banded';
+  return m;
+}
+
+/** Back-face shell pushed out along the skinned normal. */
+export function hullMaterial(ink: string, width = OUTLINE): MeshBasicMaterial {
+  const m = new MeshBasicMaterial({ color: ink, side: BackSide });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace(
+      '#include <skinning_vertex>',
+      `#include <skinning_vertex>\n#if defined( USE_SKINNING ) || defined( USE_ENVMAP )\ntransformed += normalize( objectNormal ) * ${width.toFixed(4)};\n#else\ntransformed += normalize( normal ) * ${width.toFixed(4)};\n#endif`,
+    );
+  };
+  m.customProgramCacheKey = () => `hull${width}`;
+  return m;
+}
+
+export interface ModelRigOptions {
+  /** Spirit: a flat tint instead of the painted texture. */
+  tint?: string;
+  ink: string;
+  /** Applied after the model attaches (spirit layer). */
+  ghost?: { opacity: number; renderOrder: number };
+  glow: string;
+  double?: boolean;
+}
+
+type Dir = [number, number, number];
+
+const tmpQ = new Quaternion(), tmpQ2 = new Quaternion(), tmpV = new Vector3(), tmpV2 = new Vector3();
+const Y = new Vector3(0, 1, 0);
+
+/** Right-facing rig frame (x forward, y up, z toward the camera = the right side) to the model's glTF frame. */
+function toModel(d: Dir, out: Vector3): Vector3 {
+  return out.set(-d[2], d[1], d[0]).normalize();
+}
+
+export class ModelRig {
+  readonly root = new Group();
+  readonly pose: Pose = { ...NEUTRAL };
+  private fallback: CourierRig | null;
+  private frame = new Group();
+  private container = new Group();
+  private bones = new Map<string, Bone>();
+  private rest = new Map<string, Quaternion>();
+  private staff = new Group();
+  private glowDisc: Group;
+  private ready = false;
+  private last: Pose = { ...NEUTRAL };
+  private thigh = 0.4;
+  private shin = 0.4;
+  private t = 0;
+
+  constructor(private opts: ModelRigOptions, fallbackColors?: RigColors, fallbackOpts?: RigOptions) {
+    this.fallback = new CourierRig(fallbackColors, fallbackOpts);
+    this.root.add(this.fallback.root);
+    this.frame.rotation.y = YAW;
+    this.frame.visible = false;
+    this.root.add(this.frame);
+    this.glowDisc = glow(opts.glow);
+    this.glowDisc.visible = false;
+    loadCourierAssets(import.meta.env.BASE_URL).then((a) => this.attach(a), () => undefined);
+  }
+
+  private attach(a: Assets): void {
+    const body = cloneSkinned(a.body);
+    const staff = a.staff.clone(true);
+    const o = this.opts;
+    const fills = new Map<Material, MeshBasicMaterial>();
+    const ink = hullMaterial(o.ink);
+    const ink2 = o.double ? hullMaterial(o.ink, OUTLINE * 2.6 + 0.01) : null;
+    const hulls: [Object3D, Mesh][] = [];
+    const fillFor = (src: Material) => {
+      let f = fills.get(src);
+      if (!f) {
+        const map = (src as MeshBasicMaterial).map ?? null;
+        f = bandedMaterial(o.tint ? { color: o.tint } : { map });
+        fills.set(src, f);
+      }
+      return f;
+    };
+    const addHull = (m: Mesh, mat: MeshBasicMaterial, k = 1) => {
+      let h: Mesh;
+      if (m instanceof SkinnedMesh) {
+        const s = new SkinnedMesh(m.geometry, mat);
+        s.bind(m.skeleton, m.bindMatrix);
+        h = s;
+      } else {
+        h = new Mesh(m.geometry, mat);
+      }
+      h.position.copy(m.position);
+      h.quaternion.copy(m.quaternion);
+      h.scale.copy(m.scale);
+      h.userData.hull = true;
+      if (k !== 1) h.userData.alphaK = k;
+      h.frustumCulled = false;
+      hulls.push([m.parent!, h]);
+    };
+    for (const root of [body, staff]) {
+      root.traverse((obj) => {
+        if (obj instanceof Mesh) {
+          obj.material = fillFor(obj.material as Material);
+          obj.frustumCulled = false;
+          addHull(obj, ink);
+          if (ink2) addHull(obj, ink2, 0.4);
+        }
+      });
+    }
+    for (const [parent, h] of hulls) parent.add(h);
+
+    body.traverse((obj) => {
+      if ((obj as Bone).isBone) {
+        this.bones.set(obj.name, obj as Bone);
+        this.rest.set(obj.name, obj.quaternion.clone());
+      }
+    });
+    const pos = (n: string) => this.bones.get(n)!.getWorldPosition(new Vector3());
+    body.updateMatrixWorld(true);
+    this.thigh = pos('thigh_R').distanceTo(pos('shin_R'));
+    this.shin = pos('shin_R').distanceTo(pos('foot_R'));
+
+    // glTF faces +Z; the rig frame faces +X
+    this.container.rotation.y = Math.PI / 2;
+    this.container.add(body);
+    this.frame.add(this.container);
+    this.staff.add(staff);
+    this.glowDisc.position.set(0, STAFF_TOP, 0.06);
+    this.staff.add(this.glowDisc);
+    this.frame.add(this.staff);
+
+    if (this.fallback) {
+      this.root.remove(this.fallback.root);
+      this.fallback = null;
+    }
+    this.frame.visible = true;
+    this.ready = true;
+    if (o.ghost) ghostify(this.frame, o.ghost.opacity, o.ghost.renderOrder);
+    setOpacity(this.glowDisc, 0);
+    this.apply(this.last, 1, 0);
+  }
+
+  /** Model-space rotation of a bone (product of rotations below the container). */
+  private modelQuat(obj: Object3D, out: Quaternion): Quaternion {
+    out.identity();
+    let n: Object3D | null = obj;
+    while (n && n !== this.container) {
+      out.premultiply(n.quaternion);
+      n = n.parent;
+    }
+    return out;
+  }
+
+  /** Turn a bone so its length axis points along `d` (rig frame), keeping its roll. */
+  private aim(name: string, d: Dir): void {
+    const b = this.bones.get(name);
+    if (!b) return;
+    const parentQ = this.modelQuat(b.parent!, tmpQ);
+    const base = tmpQ2.copy(parentQ).multiply(this.rest.get(name)!);
+    const cur = tmpV.copy(Y).applyQuaternion(base);
+    const want = toModel(d, tmpV2);
+    const delta = new Quaternion().setFromUnitVectors(cur, want);
+    const world = delta.multiply(base);
+    b.quaternion.copy(parentQ.invert().multiply(world));
+  }
+
+  apply(target: Pose, k: number, dt = 1 / 60): void {
+    this.last = { ...target };
+    if (!this.ready) {
+      this.fallback?.apply(target, k, dt);
+      return;
+    }
+    const p = this.pose;
+    for (const key of Object.keys(p) as (keyof Pose)[]) p[key] += ((target[key] ?? NEUTRAL[key]) - p[key]) * k;
+    this.t += dt;
+
+    const squat = Math.max(0, 1 - p.crouch - 0.015) * 5;
+    const kn = p.kneel;
+    const legF = (p.legFront - squat * 0.55) * (1 - kn) + -1.45 * kn;
+    const legB = (p.legBack - squat * 0.55) * (1 - kn) + 0.12 * kn;
+    const kneeAuto = (l: number) => 0.12 + Math.max(0, -l) * 0.55 + Math.max(0, l) * 0.35;
+    const kneeF = (kneeAuto(p.legFront) + squat * 1.1) * (1 - kn) + 1.5 * kn;
+    const kneeB = (kneeAuto(p.legBack) + squat * 1.1) * (1 - kn) + 2.05 * kn;
+    const reach = (l: number, kk: number) => this.thigh * Math.cos(-l) + this.shin * Math.cos(-l - kk);
+    const drop = Math.min(0.45, Math.max(0, this.thigh + this.shin - Math.max(reach(legF, kneeF), reach(legB, kneeB))));
+    this.container.position.y = -drop + p.bob;
+
+    const lean = p.lean + squat * 0.18 + kn * 0.12;
+    this.aim('spine', [Math.sin(lean * 0.55), Math.cos(lean * 0.55), 0]);
+    this.aim('chest', [Math.sin(lean), Math.cos(lean), 0]);
+    const ha = lean * 0.65 + p.head + kn * 0.35;
+    this.aim('neck', [Math.sin(ha * 0.6), Math.cos(ha * 0.6), 0]);
+    this.aim('head', [Math.sin(ha), Math.cos(ha), 0]);
+
+    const leg = (s: 'R' | 'L', l: number, kk: number, side: number) => {
+      this.aim(`thigh_${s}`, [-Math.sin(l), -Math.cos(l), 0.04 * side]);
+      const sa = l + kk;
+      const sx = -Math.sin(sa), sy = -Math.cos(sa);
+      this.aim(`shin_${s}`, [sx, sy, 0.1 * side]);
+      this.aim(`foot_${s}`, [-sy, sx - 0.3, 0.05 * side]);
+    };
+    leg('R', legF, kneeF, 1);
+    leg('L', legB, kneeB, -1);
+
+    const armAngle = p.arm * (1 - kn) + 0.15 * kn;
+    const [s, e] = armFor(armAngle);
+    const offS = (p.offArm + (s - p.offArm) * p.twoHand) * (1 - kn) + 0.2 * kn;
+    const offE = ((0.25 + Math.max(0, p.offArm) * 0.5) * (1 - p.twoHand) + (e + 0.15) * p.twoHand) * (1 - kn) + 0.6 * kn;
+    const arm = (n: 'R' | 'L', sh: number, el: number, side: number) => {
+      const a = sh, b = sh + el;
+      this.aim(`upperarm_${n}`, [Math.sin(a), -Math.cos(a), 0.16 * side]);
+      this.aim(`forearm_${n}`, [Math.sin(b), -Math.cos(b), 0.08 * side]);
+      this.aim(`hand_${n}`, [Math.sin(b + 0.15), -Math.cos(b + 0.15), 0.06 * side]);
+    };
+    // arm angles are measured from the torso; aims are absolute, so add the lean
+    arm('R', s + lean, e, 1);
+    arm('L', offS + lean, offE, -1);
+
+    // staff: grip in the near hand, angle independent of the arm (as in the drawn rig)
+    this.frame.updateWorldMatrix(true, true);
+    const hand = this.bones.get('hand_R')!;
+    const grip = hand.localToWorld(tmpV.set(0, 0.04, 0));
+    this.frame.worldToLocal(grip);
+    if (p.stow >= 0.5) {
+      const chest = this.frame.worldToLocal(this.bones.get('chest')!.getWorldPosition(tmpV2));
+      this.staff.position.set(chest.x - 0.16, chest.y + 0.05, chest.z - 0.08);
+      this.staff.rotation.set(0, 0, -0.75 - lean);
+    } else {
+      this.staff.position.set(grip.x, grip.y + kn * 0.25, grip.z);
+      this.staff.rotation.set(0, 0, -(armAngle + lean));
+    }
+
+    this.glowDisc.visible = p.glow > 0.02;
+    if (this.glowDisc.visible) {
+      setOpacity(this.glowDisc, Math.min(1, p.glow));
+      this.glowDisc.scale.setScalar(0.6 + p.glow * 0.8);
+    }
+  }
+}
+
+/** Shoulder swing and elbow bend that place the staff hand for a staff angle (shared with the drawn rig). */
+const ARM_KEYS: [number, number, number][] = [
+  [-1.5, 2.85, 0.85],
+  [-0.8, 2.45, 1.3],
+  [0.05, 0.3, 0.7],
+  [0.95, 0.6, 1.05],
+  [1.6, 0.95, 1.55],
+  [2.05, 1.35, 0.25],
+  [2.9, 2.95, 0.1],
+];
+
+function armFor(arm: number): [number, number] {
+  const k = ARM_KEYS;
+  if (arm <= k[0][0]) return [k[0][1], k[0][2]];
+  for (let i = 0; i < k.length - 1; i++) {
+    const [a0, s0, e0] = k[i], [a1, s1, e1] = k[i + 1];
+    if (arm <= a1) {
+      const t = (arm - a0) / (a1 - a0);
+      return [s0 + (s1 - s0) * t, e0 + (e1 - e0) * t];
+    }
+  }
+  const l = k[k.length - 1];
+  return [l[1], l[2]];
+}
+
+function glow(color: string): Group {
+  const d = new Drawing();
+  d.face(circlePts(0, 0, 0.2, 0, 14), color);
+  const g = d.toMeshes({ ink: color });
+  g.traverse((o) => { (o as { renderOrder: number }).renderOrder = 26; });
+  return g;
+}
